@@ -195,7 +195,7 @@ def test_label_by_population_majority():
     cx, cy = poly.centroid.x, poly.centroid.y
     xa = (xmin + cut) / 2 + 50
     cells = _points([xa, cx + 100], [cy, cy], [70.0, 30.0])
-    out = gridstats.label_hexes(cells, bu, "h1").set_index("id")
+    out = gridstats.hex_admin_labels("h1", cells=cells, buurten=bu).set_index("id")
     row = out.loc[hid]
     assert row["bu_id"] == "A"
     assert (row["wk_id"], row["gm_id"], row["gm_name"]) == ("WKA", "GMA", "Gemeente A")
