@@ -538,7 +538,7 @@
       "year": 2024,
       "source": "lbm",
       "scale": "fixed",
-      "palette": "seq",
+      "palette": "div",
       "group": "liveability",
       "labels": {
         "nl": "Leefbaarometer",
