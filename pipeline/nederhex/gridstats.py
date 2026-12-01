@@ -16,13 +16,16 @@ Approximations (documented):
 """
 
 import sqlite3
+import zipfile
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
 from pyproj import Transformer
 
-from . import hexgrid
+from . import download, hexgrid
 from .config import BUILD, CRS_HEX, CRS_RD, LEVELS_HEX, NL_BOUNDS_3035, RAW
 from .sentinels import clean_cbs
 
@@ -34,6 +37,14 @@ FILES = {
     (2024, 500): ("cbs_vk500_2024_v2.gpkg", "cbs_vk500_2024"),
     (2023, 100): ("cbs_vk100_2023_vol.gpkg", "cbs_vk100_2023"),
     (2023, 500): ("cbs_vk500_2023_vol.gpkg", "cbs_vk500_2023"),
+}
+
+# Downloads (research report 02); each zip holds the gpkg named in FILES.
+DOWNLOADS = {
+    (2025, 100): "https://download.cbs.nl/vierkant/100/2026-cbs_vk100_2025_v1.zip",
+    (2025, 500): "https://download.cbs.nl/vierkant/500/2026-cbs_vk500_2025_v1.zip",
+    (2024, 100): "https://geodata.cbs.nl/files/Vierkant_statistiek/2024/2026-cbs_vk100_2024_v2.zip",
+    (2023, 500): "https://download.cbs.nl/vierkant/500/2026-cbs_vk500_2023_vol.zip",
 }
 
 POP = "aantal_inwoners"
@@ -98,7 +109,24 @@ OUTPUT_COLUMNS = [
 # A few stray ids outside NL are dropped; more than this means a CRS or axis-order bug.
 MAX_OUT_OF_BOUNDS = 10
 
-_TO_3035 =Transformer.from_crs(CRS_RD, CRS_HEX, always_xy=True)
+LABEL_COLUMNS = ["id", "gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name"]
+
+_TO_3035 = Transformer.from_crs(CRS_RD, CRS_HEX, always_xy=True)
+
+
+def fetch() -> None:
+    """Download the CBS grid zips the pipeline uses (manifest-recorded) and extract the gpkgs."""
+    for key, url in DOWNLOADS.items():
+        gpkg = FILES[key][0]
+        zpath = download.download(url, RAW / url.rsplit("/", 1)[1], Path(gpkg).stem)
+        dest = RAW / gpkg
+        if dest.exists():
+            continue
+        part = dest.with_name(dest.name + ".part")
+        with zipfile.ZipFile(zpath) as z, z.open(gpkg) as src, open(part, "wb") as out:
+            while chunk := src.read(1 << 20):
+                out.write(chunk)
+        part.replace(dest)
 
 
 def cell_centroids(ids: pd.Series, res: int) -> tuple[np.ndarray, np.ndarray]:
@@ -298,8 +326,105 @@ def aggregate(
     return out[OUTPUT_COLUMNS]
 
 
+def cell_buurt(cells: pd.DataFrame, buurten: gpd.GeoDataFrame) -> np.ndarray:
+    """Positional index into `buurten` of the buurt holding each cell centroid (-1: none)."""
+    bu = buurten.to_crs(CRS_RD)
+    pts = shapely.points(cells["x28992"].to_numpy(dtype="float64"), cells["y28992"].to_numpy(dtype="float64"))
+    pi, bi = bu.sindex.query(pts, predicate="within")
+    out = np.full(len(cells), -1, dtype="int64")
+    # a point on a shared edge may hit two buurten; keep the first deterministically
+    first = np.unique(pi, return_index=True)[1]
+    out[pi[first]] = bi[first]
+    return out
+
+
+def _argmax_pick(hex_ids, bu_pos, weight, bu_ids: np.ndarray) -> pd.Series:
+    """hex id -> buurt position with the largest weight (ties: smallest bu_id)."""
+    df = pd.DataFrame({"hex": hex_ids, "b": bu_pos, "w": weight})
+    df = df.groupby(["hex", "b"], as_index=False)["w"].sum()
+    df["code"] = bu_ids[df["b"].to_numpy()]
+    df = df.sort_values(["hex", "w", "code"], ascending=[True, False, True])
+    return df.drop_duplicates("hex").set_index("hex")["b"]
+
+
+def label_hexes(
+    cells: pd.DataFrame,
+    buurten: gpd.GeoDataFrame,
+    level: str,
+    bu_pos: np.ndarray | None = None,
+    pop_col: str = POP,
+) -> pd.DataFrame:
+    """Majority gemeente, wijk and buurt per hex.
+
+    A hex gets the buurt holding most of its population (cell centroids point-in-polygon on
+    buurten, cells assigned to hexes by their EPSG:3035 centroid as in `aggregate`). Hexes
+    without matched population (empty, or whose cells miss every buurt polygon) get the buurt
+    with the largest overlap area. The hex set is every hex with population or touching a buurt.
+    `bu_pos` (from `cell_buurt`) can be passed to reuse the point-in-polygon across levels.
+    """
+    bu = buurten.reset_index(drop=True)
+    bu_ids = bu["bu_id"].astype(str).to_numpy()
+    if bu_pos is None:
+        bu_pos = cell_buurt(cells, bu)
+    pop = cells[pop_col].astype("float64").fillna(0.0).to_numpy() if len(cells) else np.zeros(0)
+    keys = hexgrid.assign(cells["x3035"].to_numpy(), cells["y3035"].to_numpy(), level)
+    populated = set(keys[pop > 0].tolist())
+
+    ok = (bu_pos >= 0) & (pop > 0)
+    by_pop = _argmax_pick(keys[ok], bu_pos[ok], pop[ok], bu_ids)
+
+    bu3035 = bu.to_crs(CRS_HEX)
+    touching = hexgrid.cover(tuple(bu3035.total_bounds), level)
+    hi, _ = bu3035.sindex.query(touching.geometry.values, predicate="intersects")
+    universe = set(touching["id"].to_numpy()[np.unique(hi)].tolist()) | populated
+    rest = sorted(universe - set(by_pop.index))
+    polys = hexgrid.polygons(rest)
+    hi, bi = bu3035.sindex.query(polys.geometry.values, predicate="intersects")
+    area = shapely.area(shapely.intersection(polys.geometry.values[hi], bu3035.geometry.values[bi]))
+    keep = area > 0
+    by_area = _argmax_pick(polys["id"].to_numpy()[hi[keep]], bi[keep], area[keep], bu_ids)
+
+    pick = pd.concat([by_pop, by_area]).reindex(sorted(universe))
+    pos = pick.fillna(-1).astype("int64").to_numpy()
+    attrs = bu[LABEL_COLUMNS[1:]].reset_index(drop=True)
+    out = attrs.reindex(pos).reset_index(drop=True)  # -1 -> null row
+    out.insert(0, "id", pick.index.to_numpy())
+    out.attrs.update(n_pop=len(by_pop), n_area=len(by_area), n_null=int(pick.isna().sum()))
+    return out[LABEL_COLUMNS]
+
+
+def load_buurten() -> gpd.GeoDataFrame:
+    """Buurt polygons with their admin hierarchy, from admin_bu.parquet (Task 3)."""
+    return gpd.read_parquet(BUILD / "admin_bu.parquet", columns=[*LABEL_COLUMNS[1:], "geometry"])
+
+
+def _filled_cells() -> pd.DataFrame:
+    c100 = load_cells(2025, 100, FILL_COLS)
+    c500 = load_cells(2025, 500, FILL_COLS)
+    return fill_suppressed_counts(c100, c500, FILL_COLS)
+
+
+def hex_admin_labels(
+    level: str,
+    cells: pd.DataFrame | None = None,
+    buurten: gpd.GeoDataFrame | None = None,
+    bu_pos: np.ndarray | None = None,
+) -> pd.DataFrame:
+    """`id, gm_id, gm_name, wk_id, wk_name, bu_id, bu_name` per hex of `level`.
+
+    Defaults: gap-filled 2025 v1 100 m cells (so population matches `grid_{level}`) and
+    buurten from admin_bu.parquet.
+    """
+    if cells is None:
+        cells = _filled_cells()
+    if buurten is None:
+        buurten = load_buurten()
+    return label_hexes(cells, buurten, level, bu_pos=bu_pos)
+
+
 def build() -> None:
-    """Write data/build/grid_{h81,h9,h1}.parquet and print the national checks."""
+    """Write data/build/grid_{h81,h9,h1}.parquet and hexlabels_{level}.parquet; print checks."""
+    fetch()
     c100 = load_cells(2025, 100, FILL_COLS + [WOZ])
     c500 = load_cells(2025, 500, FILL_COLS)
     lost = dropped_residuals(c100, c500, FILL_COLS)
@@ -323,6 +448,20 @@ def build() -> None:
         fill = " ".join(f"{c}={df[c].notna().mean():.1%}" for c in OUTPUT_COLUMNS[1:])
         print(f"[grid] {level}: {len(df):,} hexes; pop {totals[level]['pop']:,.0f}; non-null {fill}")
         print(f"[grid] wrote {path}")
+
+    buurten = load_buurten()
+    bu_pos = cell_buurt(filled, buurten)
+    miss = (bu_pos < 0) & (filled[POP].fillna(0) > 0)
+    print(f"[grid] labels: {int(miss.sum()):,} populated cells outside every buurt ({filled.loc[miss, POP].sum():,.0f} pop)")
+    for level in LEVELS_HEX:
+        labels = hex_admin_labels(level, filled, buurten, bu_pos)
+        path = BUILD / f"hexlabels_{level}.parquet"
+        labels.to_parquet(path, index=False)
+        a = labels.attrs
+        print(
+            f"[grid] {level}: {len(labels):,} labelled hexes ({a['n_pop']:,} by population, "
+            f"{a['n_area']:,} by area, {a['n_null']:,} null) -> {path.name}"
+        )
 
     h1 = float(totals["h1"]["pop"])
     diff = (h1 - national) / national

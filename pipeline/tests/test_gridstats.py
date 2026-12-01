@@ -1,7 +1,12 @@
+import zipfile
+
+import geopandas as gpd
 import numpy as np
 import pandas as pd
+from pyproj import Transformer
+from shapely.geometry import box
 
-from nederhex import gridstats
+from nederhex import gridstats, hexgrid
 
 # A point near central Amsterdam in EPSG:3035; all test cells share it so they land in one hex.
 X3035, Y3035 = 3_973_000.0, 3_257_000.0
@@ -144,3 +149,106 @@ def test_output_columns():
     c = _agg_cells(aantal_inwoners=[10.0])
     out = gridstats.aggregate(c, None, None, "h1")
     assert list(out.columns) == gridstats.OUTPUT_COLUMNS
+
+
+# ---------------------------------------------------------------- hex admin labels
+
+_TO_RD = Transformer.from_crs("EPSG:3035", "EPSG:28992", always_xy=True)
+
+
+def _hex_at(level, x=X3035, y=Y3035):
+    hid = hexgrid.assign(np.array([x]), np.array([y]), level)[0]
+    poly = hexgrid.polygons([hid]).geometry.iloc[0]
+    return hid, poly
+
+
+def _buurten(polys_3035, codes):
+    gdf = gpd.GeoDataFrame(
+        {
+            "bu_id": codes,
+            "bu_name": [f"Buurt {c}" for c in codes],
+            "wk_id": [f"WK{c}" for c in codes],
+            "wk_name": [f"Wijk {c}" for c in codes],
+            "gm_id": [f"GM{c}" for c in codes],
+            "gm_name": [f"Gemeente {c}" for c in codes],
+        },
+        geometry=polys_3035,
+        crs="EPSG:3035",
+    )
+    return gdf.to_crs("EPSG:28992")
+
+
+def _points(xs, ys, pop):
+    xs, ys = np.asarray(xs, float), np.asarray(ys, float)
+    rx, ry = _TO_RD.transform(xs, ys)
+    return pd.DataFrame({"x28992": rx, "y28992": ry, "x3035": xs, "y3035": ys, "aantal_inwoners": pop})
+
+
+def test_label_by_population_majority():
+    hid, poly = _hex_at("h1")
+    xmin, ymin, xmax, ymax = poly.bounds
+    cut = xmin + 0.3 * (xmax - xmin)
+    # buurt A: the western 30% strip; buurt B: the rest, clearly larger by area
+    a = box(xmin - 10, ymin - 10, cut, ymax + 10)
+    b = box(cut, ymin - 10, xmax + 10, ymax + 10)
+    bu = _buurten([a, b], ["A", "B"])
+    cx, cy = poly.centroid.x, poly.centroid.y
+    xa = (xmin + cut) / 2 + 50
+    cells = _points([xa, cx + 100], [cy, cy], [70.0, 30.0])
+    out = gridstats.label_hexes(cells, bu, "h1").set_index("id")
+    row = out.loc[hid]
+    assert row["bu_id"] == "A"
+    assert (row["wk_id"], row["gm_id"], row["gm_name"]) == ("WKA", "GMA", "Gemeente A")
+    assert list(out.reset_index().columns) == gridstats.LABEL_COLUMNS
+
+
+def test_label_without_population_uses_largest_overlap():
+    hid, poly = _hex_at("h1")
+    xmin, ymin, xmax, ymax = poly.bounds
+    cut = xmin + 0.3 * (xmax - xmin)
+    bu = _buurten(
+        [box(xmin - 10, ymin - 10, cut, ymax + 10), box(cut, ymin - 10, xmax + 10, ymax + 10)],
+        ["A", "B"],
+    )
+    cells = _points([], [], [])
+    out = gridstats.label_hexes(cells, bu, "h1").set_index("id")
+    assert out.loc[hid, "bu_id"] == "B"
+    assert out["bu_id"].notna().all()
+
+
+def test_label_population_outside_buurten_falls_back_to_area():
+    hid, poly = _hex_at("h1")
+    xmin, ymin, xmax, ymax = poly.bounds
+    # only buurt covers the eastern half; the populated cell sits west of it
+    bu = _buurten([box((xmin + xmax) / 2, ymin - 10, xmax + 10, ymax + 10)], ["B"])
+    cells = _points([xmin + 100], [(ymin + ymax) / 2], [50.0])
+    out = gridstats.label_hexes(cells, bu, "h1").set_index("id")
+    assert out.loc[hid, "bu_id"] == "B"
+
+
+def test_fetch_downloads_and_extracts(tmp_path, monkeypatch):
+    monkeypatch.setattr(gridstats, "RAW", tmp_path)
+    calls = []
+
+    def fake_download(url, dest, source_id):
+        calls.append((url, dest.name, source_id))
+        gpkg = dest.name.split("-", 1)[1].replace(".zip", ".gpkg")
+        with zipfile.ZipFile(dest, "w") as z:
+            z.writestr(gpkg, b"gpkg bytes")
+        return dest
+
+    monkeypatch.setattr(gridstats.download, "download", fake_download)
+    gridstats.fetch()
+    names = sorted(c[1] for c in calls)
+    assert names == sorted(
+        [
+            "2026-cbs_vk100_2025_v1.zip",
+            "2026-cbs_vk500_2025_v1.zip",
+            "2026-cbs_vk100_2024_v2.zip",
+            "2026-cbs_vk500_2023_vol.zip",
+        ]
+    )
+    assert all(c[0].startswith("https://") and c[0].endswith(c[1]) for c in calls)
+    assert len({c[2] for c in calls}) == 4
+    for year, res in [(2025, 100), (2025, 500), (2024, 100), (2023, 500)]:
+        assert (tmp_path / gridstats.FILES[(year, res)][0]).read_bytes() == b"gpkg bytes"

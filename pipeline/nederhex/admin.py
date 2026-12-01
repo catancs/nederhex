@@ -31,7 +31,7 @@ import openpyxl
 import pandas as pd
 import pyogrio
 
-from . import config, download
+from . import config, download, gridstats
 from .sentinels import clean_cbs
 
 ODATA_FEED = "https://opendata.cbs.nl/ODataFeed/odata"
@@ -322,6 +322,7 @@ def fetch() -> None:
     _fetch_feed(KWB_2025, [c for c in KWB_2025_COLS])
     _fetch_feed(KWB_2023, KWB_2023_COLS)
     _fetch_feed(NABIJ[2025], [TRAIN_COL])
+    gridstats.fetch()  # _pre1945 reads the 2025 v1 100 m and 500 m grids
 
 
 # ---------------------------------------------------------------- build
