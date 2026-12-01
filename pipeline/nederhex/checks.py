@@ -64,12 +64,29 @@ def run(args=None) -> int:
         hp = float(levels[level]["pop"].sum())
         d = (hp - national) / national
         r.check(abs(d) <= POP_TOL, f"{level} pop {hp:,.0f} vs 2025 500 m grid national {national:,.0f} ({d:+.3%})")
+    # KWB vs grid: KWB counts BRP residents including people without a geocodable address,
+    # while the grid only counts geocoded residents, so a gap of about 0.6% is expected.
+    # Not established as the sole cause: the gap (about 100,600 residents) is also of the
+    # order of the 88,186 suppressed 500 m cells (0 to 4 residents each, about 1.1 per cell).
     hp = float(levels["h1"]["pop"].sum())
     d = (hp - kwb) / kwb
     r.check(
         abs(d) <= KWB_POP_TOL,
-        f"h1 pop {hp:,.0f} vs KWB 2025 gemeente total {kwb:,.0f} ({d:+.3%}; source gap, cause unverified; the 500 m grid itself totals this much below KWB)",
+        f"h1 pop {hp:,.0f} vs KWB 2025 gemeente total {kwb:,.0f} ({d:+.3%}; expected gap, see comment)",
     )
+
+    # Null-pop hexes by cause (informational): no grid row at all, or a grid row with
+    # null pop (the 500 m parent's pop is suppressed, so gap filling had no residual).
+    for level in config.LEVELS_HEX:
+        df = levels[level]
+        gpath = config.BUILD / f"grid_{level}.parquet"
+        grid_ids = pd.read_parquet(gpath, columns=["id"])["id"] if gpath.exists() else pd.Series([], dtype=str)
+        nul = df["pop"].isna()
+        norow = ~df["id"].isin(grid_ids)
+        print(
+            f"[checks] info {level} null-pop hexes: {int((nul & norow).sum()):,} with no grid row, "
+            f"{int((nul & ~norow).sum()):,} with a grid row but null pop"
+        )
 
     # Buurt sums per gemeente.
     bu_sum = levels["bu"].groupby("gm_id")["pop"].sum(min_count=1)

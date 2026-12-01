@@ -185,3 +185,12 @@ def test_checks_fail_nonzero_when_levels_missing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "BUILD", tmp_path)
     assert checks.run() != 0
+
+
+def test_grid_row_with_null_pop_stays_null():
+    # Grid row present but pop suppressed (500 m parent suppressed): never filled with 0.
+    inp = _hex_inputs(["h1_10_10"], grid={"pop": [np.nan], "hh": [np.nan], "homes": [np.nan]})
+    out = build.combine("h1", inp)
+    assert len(out) == 1
+    for c in ("pop", "hh", "homes", "density", "p_65plus", "p_pre1945"):
+        assert np.isnan(out[c].iloc[0]), c
