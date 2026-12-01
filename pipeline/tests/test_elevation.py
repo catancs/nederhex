@@ -190,6 +190,42 @@ def test_fetch_verifies_skips_and_downloads(tmp_path, monkeypatch):
     assert e["files_size"] == sum(len(b) for b in bodies.values())
 
 
+def test_fetch_size_check_by_default_sha_with_verify(tmp_path, monkeypatch):
+    raw = tmp_path / "raw" / "ahn4_dtm5"
+    raw.mkdir(parents=True)
+    body = b"good tile"
+    feats = [{"type": "Feature", "geometry": None, "properties": {
+        "file": "https://example.test/M5_S.zip", "size": len(body),
+        "sha256": hashlib.sha256(body).hexdigest()}}]
+    (raw / "AHN4_DTM5.json").write_text(json.dumps({"type": "FeatureCollection", "features": feats}))
+    (raw / "M5_S.zip").write_bytes(b"x" * len(body))  # right size, wrong content
+    calls = []
+
+    def fake_get(url, **kw):
+        calls.append(url)
+        return FakeResp(body)
+
+    monkeypatch.setattr(elevation.requests, "get", fake_get)
+    monkeypatch.setattr(elevation, "_sha256", _no_hash_of_existing(elevation._sha256, raw / "M5_S.zip"))
+    elevation.fetch(workers=1)
+    assert calls == []  # size matches: accepted without hashing
+    monkeypatch.undo()
+    monkeypatch.setattr(config, "RAW", tmp_path / "raw")
+    monkeypatch.setattr(config, "MANIFEST_JSON", tmp_path / "build" / "manifest.json")
+    monkeypatch.setattr(elevation.requests, "get", fake_get)
+    elevation.fetch(workers=1, verify=True)
+    assert calls == ["https://example.test/M5_S.zip"]
+    assert (raw / "M5_S.zip").read_bytes() == body
+
+
+def _no_hash_of_existing(real, forbidden):
+    def wrapped(path):
+        assert path != forbidden, "existing tile must not be hashed without verify"
+        return real(path)
+
+    return wrapped
+
+
 def test_fetch_rejects_bad_download(tmp_path, monkeypatch):
     raw = tmp_path / "raw" / "ahn4_dtm5"
     raw.mkdir(parents=True)
@@ -210,3 +246,5 @@ def test_register_adds_subcommand():
     elevation.register(sub)
     args = p.parse_args(["elevation"])
     assert callable(args.func)
+    assert args.verify is False
+    assert p.parse_args(["elevation", "--verify"]).verify is True

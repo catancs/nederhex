@@ -1,7 +1,8 @@
 """Elevation per level from the AHN4 5 m DTM (HWH basisdata portal, zipped GeoTIFFs).
 
 fetch(): downloads the 1,381 AHN4 DTM 5 m tiles listed in the portal index to
-data/raw/ahn4_dtm5/, verifying every file's sha256 against the index.
+data/raw/ahn4_dtm5/. Downloads are sha256-checked against the index; existing
+files are checked by size unless verify=True (`nederhex elevation --verify`).
 
 build(): streams every tile (read straight from its zip), assigns each pixel to
 its zone at every level (ZoneIndex) and fills mergeable 0.1 m histograms. The
@@ -74,12 +75,18 @@ def _load_index() -> tuple[Path, list[dict]]:
     return path, [f["properties"] for f in feats]
 
 
-def _ensure_tile(props: dict) -> str:
-    """Make sure the tile exists with the index sha256. Returns 'ok' or 'downloaded'."""
+def _ensure_tile(props: dict, verify: bool = False) -> str:
+    """Make sure the tile exists. An existing file is accepted when its size matches
+    the index (or, with verify, its sha256). Downloads are always sha256-checked.
+    Returns 'ok' or 'downloaded'."""
     url, want = props["file"], props["sha256"].lower()
     dest = raw_dir() / url.rsplit("/", 1)[1]
-    if dest.exists() and _sha256(dest) == want:
-        return "ok"
+    if dest.exists():
+        if verify:
+            if _sha256(dest) == want:
+                return "ok"
+        elif dest.stat().st_size == int(props["size"]):
+            return "ok"
     part = dest.with_name(dest.name + ".part")
     h = hashlib.sha256()
     with requests.get(url, stream=True, timeout=120) as r:
@@ -95,14 +102,18 @@ def _ensure_tile(props: dict) -> str:
     return "downloaded"
 
 
-def fetch(workers: int = 8) -> None:
-    """Download (or verify) every AHN4 DTM 5 m tile and record one manifest entry."""
+def fetch(workers: int = 8, verify: bool = False) -> None:
+    """Download missing AHN4 DTM 5 m tiles and record one manifest entry.
+
+    Existing tiles are checked by size against the index; verify=True re-hashes
+    them all (about 4.4 GB) against the index sha256."""
     index_path, tiles = _load_index()
     raw_dir().mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        status = list(ex.map(_ensure_tile, tiles))
+        status = list(ex.map(lambda t: _ensure_tile(t, verify), tiles))
     n_dl = status.count("downloaded")
-    print(f"[elevation] {len(tiles)} tiles verified ({n_dl} downloaded)")
+    how = "sha256" if verify else "size"
+    print(f"[elevation] {len(tiles)} tiles present, checked by {how} ({n_dl} downloaded)")
     manifest.record(SOURCE_ID, INDEX_URL, index_path, _sha256(index_path), index_path.stat().st_size)
     entries = manifest.load()
     for e in entries:
@@ -268,7 +279,7 @@ def build(workers: int = 8) -> None:
 
 
 def _run(args) -> int:
-    fetch(workers=8)
+    fetch(workers=8, verify=args.verify)
     build(workers=args.workers)
     return 0
 
@@ -276,4 +287,7 @@ def _run(args) -> int:
 def register(subparsers) -> None:
     p = subparsers.add_parser("elevation", help="AHN4 5 m DTM: fetch tiles, elevation stats per level")
     p.add_argument("--workers", type=int, default=8)
+    p.add_argument(
+        "--verify", action="store_true", help="re-check sha256 of existing tiles (slow, 4.4 GB)"
+    )
     p.set_defaults(func=_run)
