@@ -109,7 +109,7 @@ function hexLevel(level: string, areaKm2: number, radius: number): Feature[] {
       });
       const dist = Math.hypot(cx, cy) / 6000;
       const urban = Math.max(0, 1 - dist);
-      const props: Props = { id: `${q}_${r}`, level, name: null, ...values(urban, areaKm2, { hex: true }) };
+      const props: Props = { id: `${level}_${q}_${r}`, level, name: null, ...values(urban, areaKm2, { hex: true }) };
       props.land_km2 = round(areaKm2 * (0.9 + 0.1 * rnd()), 2);
       props.gm_id = "GM0344";
       props.gm_name = "Utrecht";

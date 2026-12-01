@@ -10,14 +10,33 @@ export const MAX_ZOOM = 14;
 /** Generous bounding box around the Netherlands incl. the Wadden and Zeeland. */
 export const NL_BBOX = { west: 3.0, south: 50.6, east: 7.4, north: 53.7 };
 
+/**
+ * Id formats from the pipeline: hexes are `{level}_{q}_{r}` (q, r may be
+ * negative, prefix must match the level); admin ids are CBS codes whose wijk
+ * and buurt parts may hold letters (Amsterdam: WK0363AF, BU0363AF02).
+ */
 const ID_PATTERNS: Record<string, RegExp> = {
-  h81: /^-?\d{1,5}_-?\d{1,5}$/,
-  h9: /^-?\d{1,5}_-?\d{1,5}$/,
-  h1: /^-?\d{1,5}_-?\d{1,5}$/,
+  h81: /^h81_-?\d{1,6}_-?\d{1,6}$/,
+  h9: /^h9_-?\d{1,6}_-?\d{1,6}$/,
+  h1: /^h1_-?\d{1,6}_-?\d{1,6}$/,
   gm: /^GM\d{4}$/,
-  wk: /^WK\d{6}$/,
-  bu: /^BU\d{8}$/,
+  wk: /^WK\d{4}[0-9A-Z]{2}$/,
+  bu: /^BU\d{4}[0-9A-Z]{4}$/,
 };
+
+export function validId(level: string, id: string): boolean {
+  return ID_PATTERNS[level]?.test(id) ?? false;
+}
+
+/**
+ * Whether a selection names a place that exists, judged without map tiles:
+ * admin ids are checked against the search index ids when it is available;
+ * hex ids are accepted on format alone (every lattice cell is addressable).
+ */
+export function selectionKnown(sel: { level: string; id: string }, adminIds: Set<string> | null): boolean {
+  if (sel.level.startsWith("h") || !adminIds) return true;
+  return adminIds.has(sel.id);
+}
 
 export function defaultLang(browserLang?: string): Lang {
   const l = (browserLang ?? (typeof navigator !== "undefined" ? navigator.language : "")) || "";
@@ -82,7 +101,7 @@ export function parseHash(hash: string, layers: Layer[], browserLang?: string): 
   }
 
   const active = layers.find((l) => l.id === view.layer);
-  if (active && level && id && ID_PATTERNS[level]?.test(id)) {
+  if (active && level && id && validId(level, id)) {
     if (selectionFits(level, effectiveMode(view, active), active)) view.selected = { level, id };
   }
   return view;

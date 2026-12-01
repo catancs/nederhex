@@ -15,14 +15,31 @@ import { createRamp } from "./ui/ramp";
 import { attachSheet } from "./ui/sheet";
 import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
-import { formatHash, parseHash } from "./urlstate";
+import { formatHash, parseHash, selectionKnown } from "./urlstate";
+
+/** Admin ids from search.json (Task 11/12); null when it is not there yet. */
+async function loadSearchIds(): Promise<Set<string> | null> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}data/search.json`);
+    if (!res.ok) return null;
+    const entries = (await res.json()) as { id?: string }[];
+    return Array.isArray(entries) ? new Set(entries.map((e) => String(e.id))) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop a selected admin id that the search index does not know. */
+function known(view: View, adminIds: Set<string> | null): View {
+  return view.selected && !selectionKnown(view.selected, adminIds) ? { ...view, selected: null } : view;
+}
 
 async function boot(root: HTMLElement) {
   root.setAttribute("aria-busy", "true");
-  const [contract, stats] = await Promise.all([loadContract(), loadStats()]);
+  const [contract, stats, adminIds] = await Promise.all([loadContract(), loadStats(), loadSearchIds()]);
   const layers = contract.layers;
   const hadHash = location.hash.length > 1;
-  const initial = parseHash(location.hash, layers);
+  const initial = known(parseHash(location.hash, layers), adminIds);
   setLang(initial.lang);
   const store = initStore(initial);
   const layerOf = (v: View) => layers.find((l) => l.id === v.layer) ?? layers[0];
@@ -31,6 +48,8 @@ async function boot(root: HTMLElement) {
   const selectListeners = new Set<(s: Selection) => void>();
   const langListeners = new Set<() => void>();
   let lastProps: { level: string; id: string; props: Props } | null = null;
+  /** True while the selected place's properties are not yet known (shared link, tile not loaded). */
+  let pendingProps = false;
 
   const brand = createBrand((lang) => store.set({ lang }));
   const picker = createLayerPicker(contract, (layer) => store.set({ layer }));
@@ -90,6 +109,7 @@ async function boot(root: HTMLElement) {
           props: lastProps && lastProps.id === sel.id ? lastProps.props : map.selectedProperties(),
         }
       : null;
+    pendingProps = !!s && s.props === null;
     for (const fn of selectListeners) fn(s);
   }
 
@@ -112,20 +132,21 @@ async function boot(root: HTMLElement) {
     if (location.hash !== hash) history.replaceState(null, "", hash);
   });
 
-  // A shared or edited link may name a place that no longer exists: once the
-  // tiles for its level are on screen and it is not among them, drop it.
-  function dropStaleSelection() {
-    map.map.once("idle", () => {
-      const sel = store.get().selected;
-      if (sel && map.visibleLevel() === sel.level && !map.selectedProperties()) store.set({ selected: null });
-      else if (sel) emitSelect(store.get());
-    });
-  }
+  // Selection properties come from the click, or (for shared links) from the
+  // tiles once the place is on screen. Until then listeners get props: null
+  // (the card can show a neutral state); a later idle fills them in. A place
+  // is never dropped just because its tile is not loaded.
+  map.map.on("idle", () => {
+    if (!pendingProps) return;
+    const props = map.selectedProperties();
+    if (props) {
+      pendingProps = false;
+      emitSelect(store.get());
+    }
+  });
 
   window.addEventListener("hashchange", () => {
-    store.set(parseHash(location.hash, layers));
-    const sel = store.get().selected;
-    if (sel && sel.id !== lastProps?.id) dropStaleSelection();
+    store.set(known(parseHash(location.hash, layers), adminIds));
   });
 
   render(initial);
@@ -154,7 +175,7 @@ async function boot(root: HTMLElement) {
 
   await map.ready;
   root.removeAttribute("aria-busy");
-  if (initial.selected) dropStaleSelection();
+  if (initial.selected) emitSelect(store.get());
 }
 
 const root = document.getElementById("app")!;
