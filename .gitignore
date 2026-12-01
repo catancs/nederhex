@@ -1,0 +1,7 @@
+data/raw/
+data/build/
+.superpowers/
+.venv/
+node_modules/
+site/dist/
+.DS_Store
