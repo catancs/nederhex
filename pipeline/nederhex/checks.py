@@ -68,7 +68,7 @@ def run(args=None) -> int:
     d = (hp - kwb) / kwb
     r.check(
         abs(d) <= KWB_POP_TOL,
-        f"h1 pop {hp:,.0f} vs KWB 2025 gemeente total {kwb:,.0f} ({d:+.3%}; grid excludes residents without a located address)",
+        f"h1 pop {hp:,.0f} vs KWB 2025 gemeente total {kwb:,.0f} ({d:+.3%}; source gap, cause unverified; the 500 m grid itself totals this much below KWB)",
     )
 
     # Buurt sums per gemeente.

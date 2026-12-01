@@ -169,7 +169,9 @@ def test_levels_match_contract(level):
         inp = _admin_inputs([{"gm": "GM0001", "wk": "WK000100", "bu": "BU00010000"}[level]])
         inp["admin"]["level"] = level
     out = build.combine(level, inp)
-    expected = set(build.contract_fields(level)) | set(build.COMMON) | {"geometry"}
+    common = {"id", "level", "name", "gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name",
+              "land_km2", "homes", "elev_valid"}
+    expected = set(build.contract_fields(level)) | common | {"geometry"}
     assert set(out.columns) == expected
     assert out.crs.to_epsg() == 4326
     assert (out["level"] == level).all()
