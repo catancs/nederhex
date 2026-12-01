@@ -23,3 +23,19 @@ def test_cli_discovers_register(monkeypatch):
 def test_cli_real_discovery_runs():
     parser = cli.build_parser()
     assert "all" in parser._subparsers._group_actions[0].choices
+
+
+def test_all_stops_on_nonzero(monkeypatch):
+    calls = []
+    fake = types.ModuleType("nederhex.fake_steps")
+
+    def register(subparsers):
+        a = subparsers.add_parser("admin")
+        a.set_defaults(func=lambda args: calls.append("admin") or 3)
+        g = subparsers.add_parser("grid")
+        g.set_defaults(func=lambda args: calls.append("grid"))
+
+    fake.register = register
+    monkeypatch.setattr(cli, "_step_modules", lambda: [fake])
+    assert cli.main(["all"]) == 3
+    assert calls == ["admin"]

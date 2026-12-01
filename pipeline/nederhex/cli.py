@@ -36,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _run_all(parser: argparse.ArgumentParser) -> None:
+def _run_all(parser: argparse.ArgumentParser) -> int:
     choices = parser._subparsers._group_actions[0].choices
     for name in ALL_ORDER:
         if name not in choices:
@@ -44,14 +44,21 @@ def _run_all(parser: argparse.ArgumentParser) -> None:
             continue
         print(f"[nederhex] {name}")
         args = parser.parse_args([name])
-        args.func(args)
+        code = _code(args.func(args))
+        if code != 0:
+            print(f"[nederhex] {name} failed with exit code {code}; stopping")
+            return code
+    return 0
+
+
+def _code(result) -> int:
+    return result if isinstance(result, int) else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    result = args.func(args)
-    return result if isinstance(result, int) else 0
+    return _code(args.func(args))
 
 
 if __name__ == "__main__":

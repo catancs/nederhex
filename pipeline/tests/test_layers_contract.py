@@ -44,6 +44,7 @@ def test_area_only_layers():
     assert by_id["elev_med"]["palette"] == "div"
     assert by_id["elev_med"]["scale"] == "fixed"
     assert 0 in by_id["elev_med"]["breaks"]
+    assert by_id["elev_med"]["breaks"][-2:] == [100, 200]
 
 
 def test_attribution():
