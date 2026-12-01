@@ -136,8 +136,7 @@ def rasterize_categories(gdf: gpd.GeoDataFrame, transform, shape) -> np.ndarray:
     shape = (int(shape[0]), int(shape[1]))
     if gdf is None or len(gdf) == 0:
         return np.full(shape, WATER, dtype=np.uint8)
-    col = CODE_COLUMN if CODE_COLUMN in gdf.columns else "code"
-    codes = gdf[col].tolist()
+    codes = gdf[CODE_COLUMN].tolist()
     groups = group_codes(codes)
     outside = np.array([_code_key(c) in OUTSIDE_NL_CODES for c in codes], dtype=bool)
     # water and foreign polygons equal the fill value; skip them
@@ -314,7 +313,11 @@ def build(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     for lvl in LEVELS:
-        df = shares(counts_frame(total[lvl]))
+        counts = counts_frame(total[lvl])
+        n = int(counts["n_total"].sum())
+        land_km2 = (n - int(counts["water"].sum())) * res * res / 1e6
+        print(f"[landuse] {lvl}: {len(counts)} zones, {n} px, land {land_km2:,.0f} km2", flush=True)
+        df = shares(counts)
         df.to_parquet(out_dir / f"lu_{lvl}.parquet", index=False)
     print(f"[landuse] {len(windows)} windows in {time.time() - t0:.0f} s", flush=True)
 

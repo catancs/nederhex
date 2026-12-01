@@ -40,7 +40,7 @@ def test_category_map_groups():
 
 def _rd_gdf(rows):
     return gpd.GeoDataFrame(
-        {"code": [c for c, _ in rows]}, geometry=[g for _, g in rows], crs="EPSG:28992"
+        {landuse.CODE_COLUMN: [c for c, _ in rows]}, geometry=[g for _, g in rows], crs="EPSG:28992"
     )
 
 
@@ -151,8 +151,8 @@ def test_build_end_to_end(tmp_path):
     # Synthetic gpkg: one 2 x 2 km land square in a 20 x 20 km window grid.
     x0, y0 = 150_000.0, 450_000.0
     gpkg = tmp_path / "nbbg.gpkg"
-    _rd_gdf([(20, box(x0, y0, x0 + 1000, y0 + 2000)), (60, box(x0 + 1000, y0, x0 + 2000, y0 + 2000))]).rename(
-        columns={"code": landuse.CODE_COLUMN}
+    _rd_gdf(
+        [(20, box(x0, y0, x0 + 1000, y0 + 2000)), (60, box(x0 + 1000, y0, x0 + 2000, y0 + 2000))]
     ).to_file(gpkg, driver="GPKG")
     bu = gpd.GeoDataFrame(
         {"bu_id": ["BU1"], "wk_id": ["WK1"], "gm_id": ["GM1"]},
