@@ -42,6 +42,7 @@ def test_area_only_layers():
     for i in ("p_solar", "p_nogas"):
         assert set(by_id[i]["levels"]) == {"gm", "wk", "bu"}
     assert by_id["elev_med"]["palette"] == "div"
+    assert by_id["lbm"]["palette"] == "div"
     assert by_id["elev_med"]["scale"] == "fixed"
     assert 0 in by_id["elev_med"]["breaks"]
     assert by_id["elev_med"]["breaks"][-2:] == [100, 200]
