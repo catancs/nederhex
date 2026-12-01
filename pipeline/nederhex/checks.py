@@ -54,6 +54,8 @@ def run(args=None) -> int:
     # Schema: contract fields plus common columns, nothing else.
     for level, df in levels.items():
         expected = set(build.contract_fields(level)) | set(build.COMMON) | {"geometry"}
+        if level in config.LEVELS_HEX:
+            expected |= set(build.HEX_EXTRA)
         r.check(set(df.columns) == expected, f"{level}: columns match layer contract ({len(df):,} rows)")
 
     # Population totals.
@@ -86,6 +88,11 @@ def run(args=None) -> int:
         print(
             f"[checks] info {level} null-pop hexes: {int((nul & norow).sum()):,} with no grid row, "
             f"{int((nul & ~norow).sum()):,} with a grid row but null pop"
+        )
+        sparse = df["sparse"].astype(bool)
+        r.check(
+            bool((sparse == nul).all()),
+            f"{level} sparse hexes {int(sparse.sum()):,} of {len(df):,} ({sparse.mean():.1%}), exactly the null-pop hexes",
         )
 
     # Buurt sums per gemeente.

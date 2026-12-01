@@ -172,6 +172,8 @@ def test_levels_match_contract(level):
     common = {"id", "level", "name", "gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name",
               "land_km2", "homes", "elev_valid"}
     expected = set(build.contract_fields(level)) | common | {"geometry"}
+    if level.startswith("h"):
+        expected |= {"sparse"}
     assert set(out.columns) == expected
     assert out.crs.to_epsg() == 4326
     assert (out["level"] == level).all()
@@ -194,3 +196,22 @@ def test_grid_row_with_null_pop_stays_null():
     assert len(out) == 1
     for c in ("pop", "hh", "homes", "density", "p_65plus", "p_pre1945"):
         assert np.isnan(out[c].iloc[0]), c
+
+
+def test_sparse_flag_covers_both_null_pop_buckets():
+    # h1_10_10 populated; h1_10_11 grid row with null pop; h1_10_12 land hex with no grid row.
+    inp = _hex_inputs(["h1_10_10", "h1_10_11"], grid={"pop": [500.0, np.nan]})
+    inp["lu"] = pd.concat([inp["lu"], inp["lu"].iloc[[0]].assign(id="h1_10_12")], ignore_index=True)
+    out = build.combine("h1", inp).set_index("id")
+    assert out["sparse"].dtype == bool
+    assert not out.loc["h1_10_10", "sparse"]
+    assert out.loc["h1_10_11", "sparse"]
+    assert out.loc["h1_10_12", "sparse"]
+    # Never fill 0: counts stay null where sparse.
+    assert out.loc[["h1_10_11", "h1_10_12"], "pop"].isna().all()
+    assert out.loc[["h1_10_11", "h1_10_12"], "density"].isna().all()
+
+
+def test_sparse_only_on_hex_levels():
+    out = build.combine("bu", _admin_inputs(["BU00010000"]))
+    assert "sparse" not in out.columns

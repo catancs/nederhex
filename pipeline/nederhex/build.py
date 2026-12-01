@@ -18,6 +18,12 @@ COMMON = (
     "id", "level", "name", "gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name",
     "land_km2", "homes", "elev_valid",
 )
+# Hex-only extra column. `sparse` is True where pop is null: every 100 m cell in the hex is
+# either absent from the 2025 grid (fewer than 5 residents and dwellings) or a suppressed row
+# whose 500 m parent pop is also suppressed (fewer than 5 residents), so gap filling had
+# nothing to place there. The site renders it as "very few residents" instead of no-data.
+# Counts stay null (never fill 0).
+HEX_EXTRA = ("sparse",)
 LABEL_COLS = ("gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name")
 
 # A hex belongs to the map if it is at least this much land, or anyone lives there.
@@ -111,6 +117,9 @@ def _finish(df: pd.DataFrame, level: str, geometry, crs) -> gpd.GeoDataFrame:
     df = apply_no_data(df)
     df["level"] = level
     cols = list(COMMON) + [f for f in contract_fields(level) if f not in COMMON]
+    if level in config.LEVELS_HEX:
+        df["sparse"] = df["pop"].isna().astype(bool)
+        cols += list(HEX_EXTRA)
     for c in cols:
         if c not in df.columns:
             df[c] = None if c in ("name",) + LABEL_COLS else np.nan
