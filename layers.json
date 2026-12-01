@@ -284,7 +284,10 @@
         "bu"
       ],
       "unit": "km",
-      "year": 2024,
+      "year": {
+        "hex": "2024",
+        "admin": "2025"
+      },
       "source": "cbs",
       "scale": "quantile",
       "palette": "seq",
