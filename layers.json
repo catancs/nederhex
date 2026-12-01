@@ -544,7 +544,54 @@
         "nl": "Leefbaarometer",
         "en": "Leefbaarometer liveability score"
       },
-      "breaks": null
+      "breaks": [
+        3.67,
+        3.74,
+        3.81,
+        3.93,
+        3.99,
+        4.11,
+        4.19,
+        4.27
+      ],
+      "class_labels": [
+        {
+          "nl": "Zeer onvoldoende",
+          "en": "Very poor"
+        },
+        {
+          "nl": "Ruim onvoldoende",
+          "en": "Poor"
+        },
+        {
+          "nl": "Onvoldoende",
+          "en": "Insufficient"
+        },
+        {
+          "nl": "Zwak",
+          "en": "Weak"
+        },
+        {
+          "nl": "Voldoende",
+          "en": "Sufficient"
+        },
+        {
+          "nl": "Ruim voldoende",
+          "en": "More than sufficient"
+        },
+        {
+          "nl": "Goed",
+          "en": "Good"
+        },
+        {
+          "nl": "Zeer goed",
+          "en": "Very good"
+        },
+        {
+          "nl": "Uitstekend",
+          "en": "Excellent"
+        }
+      ]
     }
   ]
 }
