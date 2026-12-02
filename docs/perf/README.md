@@ -50,6 +50,10 @@ All times are in ms. Times measured from page load start use the page's navigati
 | `zoom_transition_own_data_bytes` | Our own data bytes downloaded during that transition. |
 | `layer_switch_ms` | Starting at z10.2, time from setting the hash to another layer (`income`) until the next `idle` after the app handled the `hashchange`. |
 | `layer_switch_z7_ms` | The same at z7 over Utrecht, switching to a third layer (`woz`). Every h81 tile is already cached here. |
+| `zoom_drawn_ms` | The same zoom, ended at the page's first `performance.mark("nx-drawn")` after the jump: every level drawn on screen has the active layer's values applied and its tiles loaded, and so have the admin outlines. The basemap is not awaited. `null` for a page without the mark (the baseline). |
+| `zoom_idle_ms` | Same as `zoom_transition_ms` (kept under both names): the end is the full map `idle`, basemap included. |
+| `switch_drawn_ms`, `switch_idle_ms` | The z10.2 layer switch ended at the first `nx-drawn` at or after the fresh `nx-layer-applied`, and at `idle` (same as `layer_switch_ms`). |
+| `switch_z7_drawn_ms`, `switch_z7_idle_ms` | The same for the z7 switch (`switch_z7_idle_ms` = `layer_switch_z7_ms`). |
 | `bytes_own_data_first_paint` and `requests_first_paint` | Bytes transferred (body plus headers) and request count for requests to our `/data/` that started before the first hex frame. |
 | `bytes_app_first_paint` | The same for the rest of our origin: HTML, JS, CSS and images. |
 | `bytes_basemap_first_paint` and `requests_basemap_first_paint` | The same for `tiles.openfreemap.org`: style, TileJSON, vector tiles, glyphs and sprites. |
@@ -81,6 +85,8 @@ Error bars:
 
 **Contract for later tasks:** expose `window.__nxReady`, mark `nx-first-hex` when the first hexes are drawn, and mark `nx-layer-applied` after every layer's values have been applied to the map.
 
+Since Task 4 the site also marks `nx-drawn` (detail `{ cause: "zoom" | "move" | "switch", ms }`, `ms` measured by the page from the last camera change or the layer switch) at the first rendered frame after a change in which our hex and admin layers are fully drawn. Opening the site with `?perf=1` shows the same numbers in a small box (first hex, last zoom drawn, last switch drawn).
+
 ## Known limitations
 
 - **Workers are not CPU-throttled.** `Emulation.setCPUThrottlingRate` only works on page targets. Chrome 149 answers "Operation is only supported for pages, not workers" for worker targets, and a busy loop in a worker runs at full speed while the main thread is slowed 4x. Work moved into a worker (MapLibre tile parsing today, hex polygon building later) therefore looks faster than it would on a phone. This flatters worker-heavy designs in before/after comparisons. Read worker-heavy gains as an upper bound.
@@ -107,3 +113,33 @@ Error bars:
 Lighthouse mobile: median score 100 over 4 runs (TBT 3 to 83 ms, FCP and LCP about 0.8 s, Speed Index about 2.2 s).
 
 Two observations. First, our own data is only 13% of the bytes before first paint, and the basemap (1.54 MB) dominates the Slow 4G first hex. Second, the layer switch is a fixed floor, not CPU work. It takes about 315 ms at z7 and at z10.2, on both networks, and with the CPU at 1x or 4x. A probe saw the hashchange handled after about 8 ms, the first frame after about 15 ms, then about 38 frames until `idle` at about 315 ms. That is MapLibre's default 300 ms paint-property transition (`setPaintProperty` on `fill-color`). A data-layer redesign alone will not move this number. Setting the style `transition` to `{ duration: 0 }` (or a shorter crossfade on purpose) is what removes it.
+
+## After: draft deploy 2026-12-02 (split data, feature state)
+
+`after-draft-2026-12-02.json` was measured on the draft deploy https://6b104cebd43a94b30fa6877c--nederhex.netlify.app, with the same harness, cold browser and partly warm edge (see below). Medians are over 3 Fast 4G runs, plus 1 Slow 4G run.
+
+| Metric | Baseline Fast 4G | Draft Fast 4G | Baseline Slow 4G | Draft Slow 4G |
+|---|---|---|---|---|
+| first_hex_ms | 3893 | **1271** (1247 to 1518) | 15478 | **3434** |
+| first_idle_ms | 4524 | 3250 | 17006 | 14366 |
+| zoom z7 to z10.2, drawn (`zoom_drawn_ms`) | not measurable | **238** (237 to 323) | not measurable | 799 |
+| zoom z7 to z10.2, idle (`zoom_idle_ms` = `zoom_transition_ms`) | 910 (671 to 1757) | 483 (481 to 485) | 2878 | 2409 |
+| own data during the zoom | 174 KB | 16.5 KB | 174 KB | 106 KB |
+| layer switch at z10.2, drawn (`switch_drawn_ms`) | not measurable | **565** (564 to 879) | not measurable | 1636 |
+| layer switch at z10.2, idle (`switch_idle_ms` = `layer_switch_ms`) | 314 | 566 | 318 | 1636 |
+| layer switch at z7, drawn / idle | 315 (idle) | 233 / 233 | 319 (idle) | 628 / 628 |
+| own data on first paint | 227,739 B in 7 requests | **9,273 B in 8 requests** | 227,795 B in 7 | 9,350 B in 8 |
+| app shell on first paint | 317 KB | 303 KB | 317 KB | 303 KB |
+| basemap requested before the first hex frame | 1.54 MB in 15 | 126 KB in 3 (one run 1.32 MB in 9) | 1.54 MB in 15 | 126 KB in 3 |
+| own data by first idle (includes idle prefetch) | 228 KB in 7 | 226 KB in 18 | 228 KB in 7 | 304 KB in 20 |
+| own-data edge cache hits per run | 0 of 21 | 2, 1, 0 of 36 to 40 | 0 of 21 | 4 of 44 |
+
+Lighthouse mobile 13.6.0 (3 runs): median score 97 (87, 99, 97), TBT 188 ms (490, 103, 188), FCP and LCP about 0.95 s, Speed Index about 2.6 s. Baseline: 100 (4 runs), TBT 3 to 83 ms. Lighthouse still does not see the map (LCP is text). The higher TBT is plausibly the idle-time feature-state writes of prefetched levels (tasks of about 100 ms at 4x CPU), but that was not profiled.
+
+Reading the numbers:
+
+- **First screen.** First hexes arrive 3.0x sooner on Fast 4G and 4.5x sooner on Slow 4G. Our own critical-path data is 9.3 KB (budget 40 KB), and the hexes no longer wait for the basemap.
+- **Zoom.** The hexes and outlines are fully drawn 238 ms after the jump. The map is idle at 483 ms, after the basemap has finished; the baseline could only measure idle.
+- **Layer switch at h1 regressed: 565 ms against 314 ms.** The harness switches right after the zoom settles, before the idle prefetch has reached `values/h1/income.bin`, so the switch waits for that 73 KB file. `.bin` is served as `application/octet-stream`, which Netlify does not compress. A trace on the draft shows where the time goes: hash handling 25 ms; a 120 ms task right after, most likely clearing the 36k h1 states (`clearStates`); waiting for the file to about +300 ms; writing the states 118 ms; then two frames of `updatePaintArrays` of about 50 ms each. Even with 6 s for prefetch, the file was still not in (the prefetch is serial and was still on h9). The z7 switch, where every file is small, is 233 ms against 315 ms.
+- **Compressing `.bin`.** A second draft served `.bin` as `application/x-binary`, which Netlify compresses with brotli (h1 values go from 73 KB to 38 KB, h1 ids from 146 KB to 65 KB). Results are in `after-draft-binbr-2026-12-02.json`, 3 Fast 4G runs: first hex 1236 ms, own first-paint data 7.4 KB, zoom drawn 245 ms, switch drawn 506 ms (against 565 ms).
+- **Edge cache.** Netlify answers from many cache nodes per point of presence, and each node caches on its own. Even after a full warm-up pass, repeated requests to the same URL hit only about 2 to 3 times in 10. Warming from one client therefore helps little, and the runs above are close to cold-edge numbers.
