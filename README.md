@@ -15,7 +15,8 @@ and reference year.
 - Pan and zoom: hexagons get finer as you zoom in (81 km², then 9 km², then
   1 km²). In **Areas** mode the map shows gemeenten, then wijken, then buurten.
 - Pick a layer. The legend is a histogram of all places at the visible level,
-  with the national average marked.
+  with the national value marked (a weighted average, or the median for
+  elevation; count layers such as residents have no national tick).
 - Click a hexagon or area for its card: value, rank among its peers, a few
   related numbers, and for a hexagon the gemeente, wijk and buurt it mostly
   falls in.

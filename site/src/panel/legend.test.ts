@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binIndex, standing, tickPosition } from "./legend";
+import { binIndex, nationalTick, standing, tickPosition } from "./legend";
 
 describe("legend", () => {
   it("test_histogram_ticks", () => {
@@ -26,5 +26,11 @@ describe("legend", () => {
     expect(standing(bins, counts, 0)).toBe(0);
     expect(standing(bins, counts, 20)).toBeCloseTo(0.3);
     expect(standing(bins, [0, 0, 0, 0], 5)).toBeNull();
+  });
+
+  it("count layers get no Netherlands tick (stats hold a per-area mean)", () => {
+    expect(nationalTick({ unit: "count" }, { nl: 52760.3 })).toBeNull();
+    expect(nationalTick({ unit: "per km2" }, { nl: 536.3 })).toBe(536.3);
+    expect(nationalTick({ unit: "%" }, { nl: Number.NaN })).toBeNull();
   });
 });

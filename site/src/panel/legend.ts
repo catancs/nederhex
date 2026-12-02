@@ -53,6 +53,17 @@ export function standing(bins: number[], counts: number[], v: number): number | 
   return (below + counts[i] * frac) / total;
 }
 
+/**
+ * Value of the "Netherlands" tick, or null when there is none. Count layers
+ * (residents, households) have no national figure on the per-area scale:
+ * stats.json holds the mean per area there, which reads as a national total,
+ * so the tick is hidden.
+ */
+export function nationalTick(layer: Pick<Layer, "unit">, s: Pick<LevelStats, "nl">): number | null {
+  if (layer.unit === "count") return null;
+  return Number.isFinite(s.nl) ? s.nl : null;
+}
+
 /** Open-ended value range of bar i (end bars also hold the clamped outliers). */
 export function barRange(bins: number[], i: number): { min: number; max: number } {
   const n = bins.length - 1;
@@ -203,16 +214,17 @@ export function createLegend(deps: LegendDeps) {
     marks.replaceChildren();
     const { layer } = st;
     const plot = body.querySelector(".lg-plot");
-    const pNl = Number.isFinite(s.nl) ? tickPosition(s.bins, s.nl) : null;
+    const nl = nationalTick(layer, s);
+    const pNl = nl !== null ? tickPosition(s.bins, nl) : null;
     const pHere = st.selected !== null ? tickPosition(s.bins, st.selected) : null;
     // labels that would collide go on two rows
     plot?.classList.toggle("two-rows", pNl !== null && pHere !== null && Math.abs(pNl - pHere) < 0.34);
-    if (Number.isFinite(s.nl)) {
-      const p = tickPosition(s.bins, s.nl);
+    if (nl !== null) {
+      const p = tickPosition(s.bins, nl);
       const m = h(
         "span",
         { class: "lg-mark lg-mark-nl" },
-        h("span", { class: "lg-mark-label" }, t("legend.nl", { value: formatTick(layer, s.nl) })),
+        h("span", { class: "lg-mark-label" }, t("legend.nl", { value: formatTick(layer, nl) })),
       );
       m.style.left = `${(p * 100).toFixed(2)}%`;
       if (p > 0.6) m.classList.add("flip");
