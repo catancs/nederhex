@@ -9,7 +9,14 @@ import { hatchImage } from "./hatch";
 import { ADMIN_LEVELS, ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
 import { MAX_ZOOM, MIN_ZOOM } from "./urlstate";
 
-export const POSITRON = "https://tiles.openfreemap.org/styles/positron";
+import basemap from "./basemap.json";
+
+/**
+ * Basemap: OpenFreeMap Positron, trimmed and bundled (src/basemap.json, see its
+ * metadata): no style request, fewer layers, paint transitions off so a layer
+ * switch recolours at once (the hex crossfade is zoom-driven, not a transition).
+ */
+export const BASEMAP = basemap as unknown as maplibregl.StyleSpecification;
 /** Vector source of the admin areas (static geometry-only tiles, feature id = `i`). */
 export const ADMIN_SOURCE = "nx-admin";
 export { NL_FIT };
@@ -133,7 +140,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
 
   const map = new maplibregl.Map({
     container,
-    style: POSITRON,
+    style: structuredClone(BASEMAP),
     center: [view.lon, view.lat],
     zoom: view.z,
     minZoom: MIN_ZOOM,
@@ -552,8 +559,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   }
   map.on("render", checkFirstPaint);
 
+  // our sources and layers go in as soon as the style is parsed, not on "load"
+  // (which waits for basemap tiles, sprite and glyphs): hexes can draw first
   const ready = new Promise<void>((resolve) => {
-    map.on("load", () => {
+    map.once("style.load", () => {
       addHexLayers();
       loaded = true;
       apply(current);
