@@ -26,6 +26,8 @@ describe("search", () => {
     expect(first("shertogenbosch")).toBe("GM0796");
     expect(first("hertogenbosch")).toBe("GM0796");
     expect(first("'s-Hertogenbosch")).toBe("GM0796");
+    expect(first("s-hertogenbosch")).toBe("GM0796");
+    expect(first("s hertogenbosch")).toBe("GM0796");
     expect(first("sudwest")).toBe("GM1900");
     expect(first("the hague")).toBe("GM0518");
     expect(idx.query("the hague")[0].matched).toBe("The Hague");

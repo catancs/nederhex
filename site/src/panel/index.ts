@@ -28,6 +28,10 @@ function zoomFor(level: string): { minZoom?: number; maxZoom?: number } {
 export function mountPanel(app: App): void {
   const { slots, store, contract, stats } = app;
   let sel: Selection = null;
+  /** Bumped on every onSelect (also when properties fill in for the same place). */
+  let selVersion = 0;
+  let cardKey = "";
+  let extremesKey = "";
   const byId = new Map<string, SearchEntry>();
 
   /* Search and picks ---------------------------------------------------- */
@@ -106,8 +110,13 @@ export function mountPanel(app: App): void {
     const lang = getLang();
     const props = sel?.props ?? null;
 
-    if (sel && view.selected?.id === sel.id) {
-      card.render(
+    // re-render the card and extremes only when their content changes, not on
+    // every pan (the card is a live region and holds focus on its close button)
+    const showCard = !!sel && view.selected?.id === sel.id;
+    const ck = showCard ? `${sel!.level}|${sel!.id}|${selVersion}|${layer.id}|${lang}|${byId.size}` : `empty|${lang}`;
+    if (ck !== cardKey) {
+      cardKey = ck;
+      if (showCard && sel) card.render(
         cardModel({
           contract,
           stats,
@@ -119,11 +128,16 @@ export function mountPanel(app: App): void {
           fallbackName: byId.get(sel.id)?.name,
         }),
       );
-    } else card.renderEmpty();
+      else card.renderEmpty();
+    }
 
     const raw = sel && sel.level === level && props ? props[layer.field] : null;
     legend.update({ layer, level, lang, selected: typeof raw === "number" && Number.isFinite(raw) ? raw : null });
-    extremes.update(layer, stats[layer.id]?.gm);
+    const ek = `${layer.id}|${lang}`;
+    if (ek !== extremesKey) {
+      extremesKey = ek;
+      extremes.update(layer, stats[layer.id]?.gm);
+    }
     aboutLink.textContent = t("about.link");
     searchBtn.setAttribute("aria-label", t("search.open"));
     fitPeek();
@@ -153,6 +167,7 @@ export function mountPanel(app: App): void {
 
   app.onSelect((s) => {
     sel = s;
+    selVersion++;
     refresh();
   });
   store.subscribe(() => refresh());

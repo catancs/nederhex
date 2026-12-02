@@ -25,7 +25,9 @@ export function normalise(s: string): string {
     .replace(/[‘’‛`´]/g, "'")
     .replace(/(^|[^a-z0-9])'s[-\s]+/g, "$1s")
     .replace(/[^a-z0-9]+/g, " ")
-    .trim();
+    .trim()
+    // "s-Hertogenbosch" typed without the apostrophe
+    .replace(/(^| )s (?=[a-z])/g, "$1s");
 }
 
 const LEVEL_ORDER: Record<string, number> = { gm: 0, wk: 1, bu: 2, wp: 3 };

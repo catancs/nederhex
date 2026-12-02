@@ -1,5 +1,5 @@
 import { t } from "../i18n";
-import { searchIndex, type SearchEntry, type SearchHit } from "../search-normalise";
+import { normalise, searchIndex, type SearchEntry, type SearchHit } from "../search-normalise";
 import { h } from "../ui/dom";
 
 let uid = 0;
@@ -70,8 +70,11 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     if (!hits.length) {
       list.append(h("li", { class: "search-empty", role: "presentation" }, t("search.none")));
     }
+    const nq = normalise(q);
     hits.forEach((hit, i) => {
       const e = hit.entry;
+      // "Bergen (NH.)" matched by its alias "Bergen" needs no "(Bergen)"
+      const showAlias = hit.matched && !normalise(e.name).startsWith(nq);
       const li = h(
         "li",
         { id: `${listId}-${i}`, role: "option", class: "search-option", "aria-selected": "false" },
@@ -79,7 +82,7 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
           "span",
           { class: "search-name" },
           e.name,
-          hit.matched ? h("span", { class: "search-alias" }, ` (${hit.matched})`) : null,
+          showAlias ? h("span", { class: "search-alias" }, ` (${hit.matched})`) : null,
         ),
         h("span", { class: "search-level" }, levelText(e)),
       );
