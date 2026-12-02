@@ -74,3 +74,16 @@ def test_search_unknown_alias_fails():
     admin = {"gm": _admin("gm", ["GM0001"], ["A"], [(4, 52, 5, 53)], ["A"])}
     with pytest.raises(ValueError, match="Nowhere"):
         export.build_search(admin, {"Nowhere": ["X"]})
+
+
+def test_manifest_check_requires_every_source():
+    from nederhex import export
+
+    full = [{"source_id": s} for s in export.required_sources(2025)]
+    export.check_sources(full, 2025)
+    assert "cbs_86134NED" not in export.required_sources(2025)
+    assert "cbs_86134NED" in export.required_sources(2024)
+    assert "cbs_86270NED" not in export.required_sources(2024)
+    for drop in ("cbs_vk100_2025_v1", "cbs_vk500_2023_vol", "cbs_86270NED", "cbs_85618NED", "ahn4_dtm5"):
+        with pytest.raises(ValueError, match=drop):
+            export.check_sources([e for e in full if e["source_id"] != drop], 2025)

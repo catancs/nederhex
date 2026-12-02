@@ -352,6 +352,32 @@ def build_manifest(entries: list[dict]) -> list[dict]:
     return out
 
 
+# Nabijheid voorzieningen: 2025 table, 2024 only as fallback (admin._train_distance).
+NABIJ_BY_YEAR = {2025: "cbs_86270NED", 2024: "cbs_86134NED"}
+
+
+def required_sources(train_year: int | None = 2025) -> set[str]:
+    """Source ids the build reads: every known source, with the one Nabijheid
+    table that admin.py actually used for train distance."""
+    req = set(SOURCES) - set(NABIJ_BY_YEAR.values())
+    req.add(NABIJ_BY_YEAR.get(train_year or 2025, NABIJ_BY_YEAR[2025]))
+    return req
+
+
+def check_sources(entries: list[dict], train_year: int | None = 2025) -> None:
+    """Fail when a source the build reads has no manifest entry (About lists the manifest)."""
+    missing = sorted(required_sources(train_year) - {e["source_id"] for e in entries})
+    if missing:
+        raise ValueError(f"build manifest misses sources: {missing}; re-run the step that downloads them")
+
+
+def _train_year() -> int | None:
+    p = config.BUILD / "admin_years.json"
+    if not p.exists():
+        return None
+    return json.loads(p.read_text(encoding="utf-8")).get("d_train")
+
+
 def normalise_paths(entries: list[dict]) -> list[dict]:
     """Make build-manifest paths repo-relative (some were recorded in worktrees)."""
     out = []
@@ -368,6 +394,7 @@ def manifest() -> Path:
     fixed = normalise_paths(entries)
     if fixed != entries:
         srcman.save(fixed)
+    check_sources(fixed, _train_year())
     return _write_json(config.SITE_DATA / "manifest.json", build_manifest(fixed), compact=False)
 
 
