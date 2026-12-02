@@ -2,6 +2,7 @@ import type { App, Selection } from "../app";
 import { BANDS } from "../bands";
 import { getLang, t } from "../i18n";
 import type { SearchEntry } from "../search-normalise";
+import { selectionNeedsIndex } from "../searchData";
 import { ADMIN_LEVELS, type LevelId } from "../types";
 import { h } from "../ui/dom";
 import { formatHash } from "../urlstate";
@@ -135,6 +136,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
           props,
           lang,
           fallbackName: byId.get(sel.id)?.name,
+          unavailable: sel.unavailable,
         }),
       );
       else card.renderEmpty();
@@ -176,8 +178,8 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
 
   app.onSelect((s) => {
     sel = s;
-    // an area's card names it from the index when its tile is not loaded yet
-    if (s && !s.level.startsWith("h") && !byId.size) void ensureSearch();
+    // a shared area whose tile is not loaded yet is named from the index; clicks carry their feature
+    if (selectionNeedsIndex(s) && !byId.size) void ensureSearch();
     selVersion++;
     refresh();
   });

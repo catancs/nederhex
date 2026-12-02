@@ -56,3 +56,12 @@ export async function dropUnknownSelection(store: SelStore, load: () => Promise<
   const cur = store.get().selected;
   if (cur && cur.id === sel.id && cur.level === sel.level && !ids.has(cur.id)) store.set({ selected: null });
 }
+
+/**
+ * Whether a selection needs the search index for its name: only an admin
+ * place that arrived without its feature (a shared URL). A map click carries
+ * the feature, so it never triggers the 2.7 MB download.
+ */
+export function selectionNeedsIndex(sel: { level: string; id: string; props: unknown } | null): boolean {
+  return !!sel && !sel.level.startsWith("h") && sel.props === null;
+}

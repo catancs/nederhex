@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { dropUnknownSelection, loadSearch, resetSearchCache } from "./searchData";
+import { dropUnknownSelection, loadSearch, resetSearchCache, selectionNeedsIndex } from "./searchData";
 import type { SearchEntry } from "./search-normalise";
 
 const entry: SearchEntry = { id: "GM0363", level: "gm", name: "Amsterdam", alt: [], bbox: [4.7, 52.2, 5.1, 52.5], gm_name: null };
@@ -80,5 +80,14 @@ describe("dropUnknownSelection", () => {
       return [entry];
     });
     expect(moved.s.selected).toEqual({ level: "gm", id: "GM0000" });
+  });
+});
+
+describe("selectionNeedsIndex", () => {
+  it("only a selection without its feature (from the URL) needs the search index", () => {
+    expect(selectionNeedsIndex({ level: "gm", id: "GM0363", props: null })).toBe(true);
+    expect(selectionNeedsIndex({ level: "bu", id: "BU03630000", props: { id: "BU03630000", name: "X" } })).toBe(false);
+    expect(selectionNeedsIndex({ level: "h1", id: "h1_1_2", props: null })).toBe(false);
+    expect(selectionNeedsIndex(null)).toBe(false);
   });
 });
