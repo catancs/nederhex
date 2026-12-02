@@ -300,6 +300,43 @@ describe("store", () => {
     expect(f2.calls.length).toBe(2);
   });
 
+  it("abortPrefetch aborts the prefetch's own value requests, never one a foreground caller shares", async () => {
+    const signals = new Map<string, AbortSignal | undefined>();
+    const f = fixtureFetch((u) => u.includes("/values/"));
+    const fetchWithSignal = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const signal = init?.signal ?? undefined;
+      signals.set(String(input).replace(/^.*\/values\//, ""), signal);
+      return new Promise<Response>((resolve, reject) => {
+        f.fetch(input, init).then(resolve, reject);
+        signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }) as typeof fetch;
+    const idle: (() => void)[] = [];
+    const store = createStore("/", { fetch: fetchWithSignal, idle: (cb) => (idle.push(cb), () => idle.splice(idle.indexOf(cb), 1)) });
+    await store.init();
+    store.prefetch([[{ kind: "values", level: "h9", layer: "density" }], [{ kind: "values", level: "gm", layer: "density" }]]);
+    await flush();
+    while (idle.length) idle.shift()!();
+    await flush();
+    await flush();
+    expect(f.held.map((c) => c.url.replace(/^.*\/values\//, ""))).toEqual(["h9/density.bin", "gm/density.bin"]);
+    // the screen now needs gm: it joins the prefetch's request
+    const fg = store.values("gm", "density");
+    store.abortPrefetch();
+    expect(signals.get("h9/density.bin")?.aborted).toBe(true);
+    expect(signals.get("gm/density.bin")?.aborted).toBe(false);
+    for (const c of f.held.splice(0)) c.resolve();
+    await expect(fg).resolves.toBeInstanceOf(Float64Array);
+    // the aborted file is requested again on the next call
+    const before = f.calls.length;
+    const again = store.values("h9", "density");
+    await flush();
+    await flush();
+    expect(f.calls.length).toBe(before + 1);
+    for (const c of f.held.splice(0)) c.resolve();
+    await expect(again).resolves.toBeInstanceOf(Float64Array);
+  });
+
   it("hex tiles: built in the worker when there is one, on the main thread otherwise, same bytes", async () => {
     const { hexTile: encode, prepareHexLevel, tileOf } = await import("./hextiles");
     const { hexPolygon } = await import("./hexgeom");

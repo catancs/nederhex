@@ -129,6 +129,12 @@ export interface Store {
    * returns a cancel function. Never aborts a request a foreground caller shares.
    */
   prefetch(queues: PrefetchItem[][], opts?: PrefetchOptions): () => void;
+  /**
+   * Stops the prefetch and aborts its value requests still in flight that no
+   * foreground caller shares, so a file the screen waits for gets the whole
+   * connection. An aborted file is simply requested again later.
+   */
+  abortPrefetch(): void;
   /** Gets a hex level ready for tiling (ids loaded, hexes projected in the worker). */
   prepareHex(level: string): Promise<void>;
   /** Mapbox Vector Tile bytes of a hex level's tile z/x/y (empty when no hex touches it). */
@@ -195,8 +201,8 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
   const valueListeners = new Set<(level: string, layer: string) => void>();
   const loadedSparse = new Map<string, Uint8Array | null>();
 
-  const get = async (url: string): Promise<Response> => {
-    const res = await doFetch(url);
+  const get = async (url: string, signal?: AbortSignal): Promise<Response> => {
+    const res = await (signal ? doFetch(url, { signal }) : doFetch(url));
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     return res;
   };
@@ -234,16 +240,35 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       return out;
     });
 
-  const values = (level: string, layer: string): Promise<Float64Array> =>
-    memo(`values:${level}:${layer}`, async () => {
+  /**
+   * Value files requested only by the prefetch, still in flight, with their
+   * abort controllers. A foreground request for the same file takes it off
+   * this list (it then shares the request and is never aborted).
+   */
+  const background = new Map<string, AbortController>();
+  const values = (level: string, layer: string, bg = false): Promise<Float64Array> => {
+    const key = `values:${level}:${layer}`;
+    if (!bg) background.delete(key);
+    if (inflight.has(key)) return inflight.get(key) as Promise<Float64Array>;
+    const ac = bg ? new AbortController() : null;
+    if (ac) background.set(key, ac);
+    const p = memo(key, async () => {
       const l = await level$(level);
       const f = l.layers[layer];
       if (!f) throw new Error(`store: no layer ${layer} at ${level}`);
-      const out = decodeValues(await (await get(url(f.file))).arrayBuffer(), f.offset, f.step, f.type ?? "u16");
+      const out = decodeValues(await (await get(url(f.file), ac?.signal)).arrayBuffer(), f.offset, f.step, f.type ?? "u16");
       loadedValues.set(`${level}:${layer}`, out);
       for (const fn of valueListeners) fn(level, layer);
       return out;
     });
+    if (ac) {
+      const done = () => {
+        if (background.get(key) === ac) background.delete(key);
+      };
+      p.then(done, done);
+    }
+    return p;
+  };
 
   const sparse = (level: string): Promise<Uint8Array | null> =>
     memo(`sparse:${level}`, async () => {
@@ -393,7 +418,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
         case "sparse":
           return l.sparse ? sparse(item.level) : null;
         case "values":
-          return l.layers[item.layer] ? values(item.level, item.layer) : null;
+          return l.layers[item.layer] ? values(item.level, item.layer, true) : null;
         case "prepare":
           return HEX_KM2[item.level] !== undefined ? prepareHex(item.level) : null;
       }
@@ -476,6 +501,11 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     names,
     hexCollection,
     prefetch,
+    abortPrefetch() {
+      cancelCurrent?.();
+      for (const ac of background.values()) ac.abort();
+      background.clear();
+    },
     indexOf,
     valueAt,
     stateAt,

@@ -2,7 +2,7 @@ import maplibregl, { type ExpressionSpecification, type MapGeoJSONFeature, type 
 import { BANDS, crossfadeOpacity, hexLayerZoom, levelAt, outlineAt } from "./bands";
 import { MAX_BOUNDS, NL_FIT } from "./bounds";
 import { LatestOnly, type Index, type Store as DataStore } from "./data/store";
-import { edgeColour, fillColour, nodataOpacity, rangeOpacity, sparseApplies, sparseColour } from "./layers";
+import { edgeColour, fillColourAll, nodataOpacity, rangeOpacity, sparseApplies, sparseColour } from "./layers";
 import { createAdminTiles } from "./adminTiles";
 import { placeProps, type Props } from "./place";
 import { effectiveMode, type View } from "./state";
@@ -11,6 +11,7 @@ import { hexesInBox } from "./data/hexgeom";
 import { prefetchPlan } from "./prefetchPlan";
 import { createRetry } from "./retry";
 import { createWriteQueue } from "./writeQueue";
+import type { FeatureStateValue } from "./data/store";
 import { ADMIN_LEVELS, ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
 import { MAX_ZOOM, MIN_ZOOM } from "./urlstate";
 
@@ -117,6 +118,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   const { store, index } = deps;
   registerProtocols(store, index);
   const layersById = new Map(deps.contract.layers.map((l) => [l.id, l]));
+  const layerIndex = new Map(deps.contract.layers.map((l, i) => [l.id, i]));
   let current = view;
   let hovered: { level: LevelId; i: number } | null = null;
   let selected: { level: LevelId; i: number } | null = null;
@@ -173,6 +175,35 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
 
   /* Layers ------------------------------------------------------------------- */
 
+  /**
+   * A level's value-fill colour for every layer whose scale is known (its
+   * statistics are in, or it has fixed breaks), as one expression keyed by
+   * feature state `l` (see `fillColourAll`). `key` names the layers in it.
+   */
+  function fillPaint(level: LevelId) {
+    const branches = deps.contract.layers
+      .filter((l) => l.levels.includes(level) && (deps.stats[l.id] || (l.scale === "fixed" && Array.isArray(l.breaks) && l.breaks.length > 0)))
+      .map((l) => ({ layer: l, index: layerIndex.get(l.id)!, tol: tol(level, l.id) }));
+    return {
+      key: branches.map((b) => b.layer.id).join(","),
+      expr: fillColourAll(branches, level, deps.stats),
+    };
+  }
+  /** Layers in each level's fill expression, as set on the map. */
+  const fillKey: Record<string, string> = {};
+  /**
+   * Brings a level's fill expression up to the statistics in memory. Only a
+   * change re-lays out the level's tiles: once per new set of statistics,
+   * not per layer switch.
+   */
+  function setFill(level: LevelId) {
+    if (!map.getLayer(id.fill(level))) return;
+    const { key, expr } = fillPaint(level);
+    if (fillKey[level] === key) return;
+    fillKey[level] = key;
+    map.setPaintProperty(id.fill(level), "fill-color", expr);
+  }
+
   const band = (l: LevelId) => ({ minzoom: BANDS[l].min, maxzoom: Math.min(24, BANDS[l].max) });
   const selectedOrHover: ExpressionSpecification = [
     "any",
@@ -185,9 +216,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     const fade = isHex(l) ? hexLayerZoom(l) : band(l);
     // value fill: colour from feature state, transparent without a value; zoom-only opacity crossfades hex levels
     map.addLayer(
-      { id: id.fill(l), type: "fill", ...common, ...fade, layout: { visibility: "none" }, paint: { "fill-color": "rgba(0,0,0,0)", "fill-opacity": crossfadeOpacity(l, 0.86) } },
+      { id: id.fill(l), type: "fill", ...common, ...fade, layout: { visibility: "none" }, paint: { "fill-color": fillPaint(l).expr, "fill-opacity": crossfadeOpacity(l, 0.86) } },
       before,
     );
+    fillKey[l] = fillPaint(l).key;
     // hatched no data (fill-pattern cannot read feature state: its opacity does), sharp band
     map.addLayer(
       { id: id.nodata(l), type: "fill", ...common, ...band(l), layout: { visibility: "none" }, paint: { "fill-pattern": "nx-hatch", "fill-opacity": nodataOpacity } },
@@ -410,18 +442,26 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     writeLevel(level, () => CLEARED);
   }
 
-  /** Paint and feature state of a level for a layer, together, once its values, sparse flags and stats are in. */
-  function showLayerAt(level: LevelId, layer: Layer) {
-    if (applied[level] === layer.id) return;
-    if (!hasSource(level)) return;
+  /**
+   * Paint and feature state of a level for a layer, together, once its values,
+   * sparse flags and stats are in. Returns the load (settled either way).
+   */
+  function showLayerAt(level: LevelId, layer: Layer): Promise<unknown> {
+    if (applied[level] === layer.id) return Promise.resolve();
+    if (!hasSource(level)) return Promise.resolve();
     const needs: Promise<unknown>[] = [store.values(level, layer.id), deps.statsFor(layer.id)];
     if (sparseApplies(layer, level)) needs.push(store.sparse(level));
     const key = `${level}/${layer.id}`;
-    void guards[level]
+    return guards[level]
       .run(Promise.all(needs), () => {
         if (layerOf(current).id !== layer.id || !hasSource(level)) return;
-        map.setPaintProperty(id.fill(level), "fill-color", fillColour(layer, level, deps.stats, tol(level, layer.id)));
-        writeLevel(level, (i) => store.stateAt(level, layer, i));
+        setFill(level);
+        const li = layerIndex.get(layer.id) ?? -1;
+        writeLevel(level, (i) => {
+          const st = store.stateAt(level, layer, i) as (FeatureStateValue & { l?: number }) | undefined;
+          if (st) st.l = li; // a fresh object per call
+          return st;
+        });
         filled[level] = true;
         applied[level] = layer.id;
         dim(level, false);
@@ -469,10 +509,12 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   /**
    * Bring each drawn level's feature state to the active layer: at once where
    * the data is loaded, in the foreground for levels on screen or near, and
-   * never leaving another layer's colours on screen.
+   * never leaving another layer's colours on screen. Returns the loads of the
+   * levels on screen.
    */
-  function sync() {
-    if (!loaded) return;
+  function sync(): Promise<unknown>[] {
+    const shown: Promise<unknown>[] = [];
+    if (!loaded) return shown;
     const layer = layerOf(current);
     const z = map.getZoom();
     for (const l of drawnLevels(current)) {
@@ -487,10 +529,14 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       }
       // dim only when the new values must still load (with them in memory the apply below is immediate)
       if (onScreen(l, z) && filled[l] && !valuesIn(l, layer)) dim(l, true);
-      if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
+      if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) {
+        const p = showLayerAt(l, layer);
+        if (onScreen(l, z)) shown.push(p);
+      }
     }
     // the next hex level's polygons are prepared in the worker before its band is reached
     if (modeOf(current) === "hexes") for (const l of HEX_LEVELS) if (near(l, z)) void store.prepareHex(l).catch(() => undefined);
+    return shown;
   }
 
   /** Idle-time loading after the first paint: other layers of what is on screen first, then adjacent levels (see `prefetchPlan`). */
@@ -567,6 +613,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     if (next) map.setFeatureState(target(next.level, next.i), { hover: true });
   }
 
+  let switchGen = 0;
   function apply(v: View) {
     const prev = current;
     current = v;
@@ -581,10 +628,20 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     setLabels(v.lang);
     styleLayer(v);
     setSelected(v.selected);
-    sync();
+    const shown = sync();
     if (prev.layer !== v.layer || modeOf(prev) !== modeOf(v)) {
       drawStarted("switch");
-      prefetch();
+      // the files on screen first: idle-time prefetch pauses until they are in, and when the screen
+      // waits for a file the prefetch's own requests in flight are aborted (they share the connection)
+      const gen = ++switchGen;
+      const layer = layerOf(v);
+      const z = map.getZoom();
+      const waits = drawnLevels(v).some((l) => onScreen(l, z) && hasSource(l) && applied[l] !== layer.id && !valuesIn(l, layer));
+      if (waits) store.abortPrefetch();
+      else store.prefetch([]);
+      void Promise.allSettled(shown).then(() => {
+        if (gen === switchGen) prefetch();
+      });
     }
   }
 
@@ -744,12 +801,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     firstPaint,
     visibleLevel: () => levelAt(modeOf(current), map.getZoom()),
     restyle() {
-      const layer = layerOf(current);
-      for (const l of ALL_LEVELS) {
-        if (applied[l] === layer.id && map.getLayer(id.fill(l))) {
-          map.setPaintProperty(id.fill(l), "fill-color", fillColour(layer, l, deps.stats, tol(l, layer.id)));
-        }
-      }
+      // every level at once, drawn or not: the statistics of all layers arrive together at idle
+      for (const l of ALL_LEVELS) setFill(l);
     },
     highlightRange(range) {
       const layer = layerOf(current);
