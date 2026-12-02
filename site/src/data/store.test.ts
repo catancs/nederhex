@@ -1,0 +1,287 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Layer } from "../types";
+import { buildHexCollection, buildHexRings } from "./hexgeom";
+import { createStore, LatestOnly, stateFor, type WorkerLike } from "./store";
+
+const FIXTURE = new URL("../test-fixtures/v2/", import.meta.url);
+
+type Call = { url: string; resolve: () => void; reject: (e: unknown) => void };
+
+/** fetch over the v2 fixture; `hold` keeps matching requests pending until released. */
+function fixtureFetch(hold: (url: string) => boolean = () => false) {
+  const calls: string[] = [];
+  const held: Call[] = [];
+  const fn = (input: RequestInfo | URL): Promise<Response> => {
+    const url = String(input);
+    calls.push(url);
+    const respond = () => {
+      const rel = url.replace(/^\//, "");
+      let body: Uint8Array;
+      try {
+        body = readFileSync(new URL(rel, FIXTURE));
+      } catch {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response(new Uint8Array(body), { status: 200 });
+    };
+    if (!hold(url)) return Promise.resolve(respond());
+    return new Promise<Response>((resolve, reject) => {
+      held.push({ url, resolve: () => resolve(respond()), reject });
+    });
+  };
+  return { fetch: fn as typeof fetch, calls, held };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+const layer = (id: string, source: string): Layer =>
+  ({ id, field: id, source, levels: ["h81", "h9", "h1", "gm", "wk", "bu"] }) as unknown as Layer;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("store", () => {
+  it("init resolves index paths against the hash dir from current.json", async () => {
+    const f = fixtureFetch();
+    const store = createStore("/", { fetch: f.fetch });
+    const index = await store.init();
+    expect(index.version).toBe("abc1234567");
+    expect(f.calls).toEqual(["/data/current.json", "/data/abc1234567/index.json"]);
+    expect(store.url("tiles/{z}/{x}/{y}.pbf")).toBe("/data/abc1234567/tiles/{z}/{x}/{y}.pbf");
+  });
+
+  it("ids, values, sparse, names, indexOf and valueAt", async () => {
+    const store = createStore("/", { fetch: fixtureFetch().fetch });
+    const ids = await store.ids("h81");
+    expect(Array.from(ids as Int16Array).slice(0, 4)).toEqual([461, 95, 494, 99]);
+    expect(await store.ids("gm")).toEqual(["GM0363", "GM0344", "GM0518"]);
+    expect(store.indexOf("h81", "h81_470_-1")).toBe(2);
+    expect(store.indexOf("h81", "h81_1_1")).toBe(-1);
+    expect(store.indexOf("h81", "h9_470_-1")).toBe(-1);
+    expect(store.indexOf("gm", "GM0518")).toBe(2);
+    expect(store.indexOf("wk", "WK036300")).toBe(-1);
+    expect(Array.from((await store.sparse("h81"))!)).toEqual([0, 1, 0, 0, 1]);
+    expect(await store.sparse("gm")).toBeNull();
+    expect(store.valueAt("h81", "density", 0)).toBeUndefined(); // not loaded yet
+    await store.values("h81", "density");
+    expect(store.valueAt("h81", "density", 0)).toBe(100);
+    expect(store.valueAt("h81", "density", 1)).toBeNull();
+    expect(store.valueAt("h81", "density", 99)).toBeNull();
+    // u32 layer and the card-only homes entry go through the index like any layer
+    expect(Array.from(await store.values("gm", "pop"))).toEqual([931298, NaN, 70000]);
+    await store.values("gm", "homes");
+    expect(store.valueAt("gm", "homes", 1)).toBe(65534);
+    expect(store.valueAt("gm", "homes", 2)).toBeNull();
+    const names = await store.names();
+    expect(names.gm[0]).toEqual(["Amsterdam", null, null, null]); // own-level slot null
+    expect(names.gm[2][0]).toBe("'s-Gravenhage");
+    await expect(store.values("h81", "nope")).rejects.toThrow(/nope/);
+  });
+
+  it("test_state_kinds: value, nodata and sparse, the sparse rule only where sparseApplies", async () => {
+    const cbs = layer("density", "cbs");
+    const ahn = layer("elev_med", "ahn");
+    // pure rule
+    expect(stateFor(12, false)).toEqual({ v: 12, k: 0 });
+    expect(stateFor(12, true)).toEqual({ v: 12, k: 0 }); // a value wins over the sparse flag
+    expect(stateFor(NaN, false)).toEqual({ v: null, k: 1 });
+    expect(stateFor(null, false)).toEqual({ v: null, k: 1 });
+    expect(stateFor(NaN, true)).toEqual({ v: null, k: 2 });
+
+    const store = createStore("/", { fetch: fixtureFetch().fetch });
+    await store.values("h81", "density");
+    await store.values("h81", "elev_med");
+    await store.values("gm", "density");
+    await store.sparse("h81");
+    // h81 density (cbs): [100, null+sparse, 2500, 0, null+sparse]
+    expect([0, 1, 2, 3, 4].map((i) => store.stateAt("h81", cbs, i))).toEqual([
+      { v: 100, k: 0 },
+      { v: null, k: 2 },
+      { v: 2500, k: 0 },
+      { v: 0, k: 0 },
+      { v: null, k: 2 },
+    ]);
+    // h81 elev_med (ahn): sparse bit set on 1 and 4 but the rule does not apply
+    const elev = [0, 1, 2, 3, 4].map((i) => store.stateAt("h81", ahn, i)!);
+    expect(elev.map((s) => s.k)).toEqual([0, 0, 1, 0, 1]);
+    expect(elev[1].v).toBeCloseTo(5, 5);
+    // admin level: never sparse
+    expect([0, 1, 2].map((i) => store.stateAt("gm", cbs, i))).toEqual([
+      { v: 5000, k: 0 },
+      { v: null, k: 1 },
+      { v: 6000, k: 0 },
+    ]);
+  });
+
+  it("test_layer_switch_race: A resolving after a switch to B is never applied", async () => {
+    const f = fixtureFetch((u) => u.includes("/values/"));
+    const store = createStore("/", { fetch: f.fetch });
+    await store.init();
+    const guard = new LatestOnly();
+    const applied: string[] = [];
+    const show = (name: string) =>
+      guard.run(store.values("h81", name), (vals) => applied.push(`${name}:${vals[0]}`));
+
+    const a = show("density");
+    await flush();
+    const b = show("elev_med");
+    await flush();
+    const heldA = f.held.find((c) => c.url.endsWith("density.bin"))!;
+    const heldB = f.held.find((c) => c.url.endsWith("elev_med.bin"))!;
+    heldB.resolve();
+    expect(await b).toBe(true);
+    heldA.resolve(); // stale A lands last
+    expect(await a).toBe(false);
+    expect(applied).toEqual(["elev_med:-10"]);
+
+    // and the other order: A lands first but B was already requested
+    const c = show("density"); // cached now: resolves immediately
+    const d = show("elev_med");
+    expect(await c).toBe(false);
+    expect(await d).toBe(true);
+    expect(applied).toEqual(["elev_med:-10", "elev_med:-10"]);
+
+    // a failing stale request neither applies nor throws into the consumer
+    const f2 = fixtureFetch((u) => u.includes("/values/"));
+    const s2 = createStore("/", { fetch: f2.fetch });
+    await s2.init();
+    const g2 = new LatestOnly();
+    const got: string[] = [];
+    const x = g2.run(s2.values("h81", "density"), () => got.push("A"));
+    await flush();
+    const y = g2.run(s2.values("h81", "elev_med"), () => got.push("B"));
+    await flush();
+    f2.held.find((c) => c.url.endsWith("density.bin"))!.reject(new Error("offline"));
+    f2.held.find((c) => c.url.endsWith("elev_med.bin"))!.resolve();
+    expect(await x).toBe(false);
+    expect(await y).toBe(true);
+    expect(got).toEqual(["B"]);
+  });
+
+  it("test_request_dedup: one fetch per file, retried after a failure", async () => {
+    const f = fixtureFetch((u) => u.includes("/values/"));
+    const store = createStore("/", { fetch: f.fetch });
+    const [i1, i2] = await Promise.all([store.init(), store.init()]);
+    expect(i1).toBe(i2);
+    const p1 = store.values("h81", "density");
+    const p2 = store.values("h81", "density");
+    await flush();
+    await flush();
+    expect(f.calls.filter((u) => u.endsWith("h81/density.bin")).length).toBe(1);
+    f.held[0].reject(new Error("offline"));
+    await expect(p1).rejects.toThrow("offline");
+    await expect(p2).rejects.toThrow("offline");
+    // a failed request is not cached: the next call fetches again
+    const p3 = store.values("h81", "density");
+    await flush();
+    await flush();
+    expect(f.calls.filter((u) => u.endsWith("h81/density.bin")).length).toBe(2);
+    f.held[1].resolve();
+    const v3 = await p3;
+    expect(await store.values("h81", "density")).toBe(v3); // cached afterwards
+    expect(f.calls.filter((u) => u.endsWith("h81/density.bin")).length).toBe(2);
+
+    // ids and hex collections are shared too
+    const [c1, c2] = await Promise.all([store.hexCollection("h81"), store.hexCollection("h81")]);
+    expect(c1).toBe(c2);
+    expect(f.calls.filter((u) => u.endsWith("h81.ids.bin")).length).toBe(1);
+    expect(f.calls.filter((u) => u.endsWith("index.json")).length).toBe(1);
+  });
+
+  it("test_geometry_in_worker: the worker builds polygons when Worker exists, main thread otherwise", async () => {
+    // 1. no Worker global (vitest/node): main-thread build
+    expect(typeof globalThis.Worker).toBe("undefined");
+    const plain = createStore("/", { fetch: fixtureFetch().fetch });
+    const main = await plain.hexCollection("h81");
+    expect(plain.geometryMode()).toBe("main");
+    const ids = (await plain.ids("h81")) as Int16Array;
+    expect(main).toEqual(buildHexCollection("h81", ids));
+
+    // 2. a Worker global: the store spawns the module worker and builds there
+    const made: { url: string; opts: unknown; posted: unknown[] }[] = [];
+    class FakeWorker implements WorkerLike {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      posted: unknown[] = [];
+      constructor(url: URL | string, opts?: unknown) {
+        made.push({ url: String(url), opts, posted: this.posted });
+      }
+      postMessage(msg: { id: number; level: string; ids: Int16Array }) {
+        this.posted.push(msg);
+        const coords = buildHexRings(msg.level, msg.ids);
+        setTimeout(() => this.onmessage?.({ data: { id: msg.id, coords } } as MessageEvent), 0);
+      }
+      terminate() {}
+    }
+    vi.stubGlobal("Worker", FakeWorker);
+    const store = createStore("/", { fetch: fixtureFetch().fetch });
+    const viaWorker = await store.hexCollection("h81");
+    expect(store.geometryMode()).toBe("worker");
+    expect(made.length).toBe(1);
+    expect(made[0].url).toMatch(/hexgeom\.worker\.ts$/);
+    expect(made[0].opts).toEqual({ type: "module" });
+    expect(made[0].posted.length).toBe(1);
+    expect((made[0].posted[0] as { level: string }).level).toBe("h81");
+    expect(viaWorker).toEqual(main);
+    // one worker serves every level
+    await store.hexCollection("h9");
+    expect(made.length).toBe(1);
+    expect(made[0].posted.length).toBe(2);
+
+    // 3. a worker that fails falls back to the main thread
+    class BrokenWorker extends FakeWorker {
+      override postMessage() {
+        setTimeout(() => this.onerror?.(new Error("boom")), 0);
+      }
+    }
+    vi.stubGlobal("Worker", BrokenWorker);
+    const s3 = createStore("/", { fetch: fixtureFetch().fetch });
+    expect(await s3.hexCollection("h81")).toEqual(main);
+    expect(s3.geometryMode()).toBe("main");
+  });
+
+  it("prefetch runs at idle, low priority, and can be cancelled", async () => {
+    const idle: (() => void)[] = [];
+    const f = fixtureFetch();
+    const store = createStore("/", {
+      fetch: f.fetch,
+      idle: (cb) => {
+        idle.push(cb);
+        return () => {
+          const i = idle.indexOf(cb);
+          if (i >= 0) idle.splice(i, 1);
+        };
+      },
+    });
+    await store.init();
+    const cancel = store.prefetch(["h9", "gm"], ["density", "elev_med"]);
+    await flush();
+    expect(f.calls.length).toBe(2); // nothing fetched before idle time
+    expect(idle.length).toBe(1); // one file at a time
+    while (idle.length) {
+      idle.shift()!();
+      await flush();
+      await flush();
+    }
+    // h9 has no elev_med layer: skipped
+    expect(f.calls.some((u) => u.endsWith("values/h9/density.bin"))).toBe(true);
+    expect(f.calls.some((u) => u.endsWith("values/gm/density.bin"))).toBe(true);
+    expect(f.calls.some((u) => u.includes("elev_med"))).toBe(false);
+    expect(store.valueAt("gm", "density", 0)).toBe(5000);
+    cancel();
+
+    const f2 = fixtureFetch();
+    const idle2: (() => void)[] = [];
+    const s2 = createStore("/", { fetch: f2.fetch, idle: (cb) => (idle2.push(cb), () => idle2.splice(idle2.indexOf(cb), 1)) });
+    await s2.init();
+    const cancel2 = s2.prefetch(["h81"], ["density", "elev_med"]);
+    cancel2();
+    while (idle2.length) {
+      idle2.shift()!();
+      await flush();
+    }
+    expect(f2.calls.length).toBe(2);
+  });
+});
