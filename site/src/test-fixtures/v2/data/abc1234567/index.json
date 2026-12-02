@@ -1,0 +1,82 @@
+{
+  "version": "abc1234567",
+  "levels": {
+    "h81": {
+      "count": 5,
+      "ids": "hex/h81.ids.bin",
+      "sparse": "hex/h81.sparse.bin",
+      "layers": {
+        "density": {
+          "file": "values/h81/density.bin",
+          "offset": 0,
+          "step": 1
+        },
+        "elev_med": {
+          "file": "values/h81/elev_med.bin",
+          "offset": -10,
+          "step": 0.1
+        },
+        "homes": {
+          "file": "values/h81/homes.bin",
+          "offset": 0,
+          "step": 1
+        }
+      }
+    },
+    "h9": {
+      "count": 10,
+      "ids": "hex/h9.ids.bin",
+      "sparse": "hex/h9.sparse.bin",
+      "layers": {
+        "density": {
+          "file": "values/h9/density.bin",
+          "offset": 0.5,
+          "step": 0.25
+        }
+      }
+    },
+    "gm": {
+      "count": 3,
+      "ids": "admin/gm.ids.json",
+      "sparse": null,
+      "layers": {
+        "density": {
+          "file": "values/gm/density.bin",
+          "offset": 0,
+          "step": 1
+        },
+        "pop": {
+          "file": "values/gm/pop.bin",
+          "offset": 0,
+          "step": 1,
+          "type": "u32"
+        },
+        "homes": {
+          "file": "values/gm/homes.bin",
+          "offset": 0,
+          "step": 1
+        }
+      }
+    }
+  },
+  "names": "names.json",
+  "tiles": {
+    "url": "tiles/{z}/{x}/{y}.pbf",
+    "minzoom": 4,
+    "maxzoom": 13,
+    "layers": {
+      "gm": [
+        4,
+        9
+      ],
+      "wk": [
+        9,
+        12
+      ],
+      "bu": [
+        11,
+        13
+      ]
+    }
+  }
+}
