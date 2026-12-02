@@ -31,8 +31,10 @@ Inside the hash dir (all paths in index.json are relative to it):
   index), shared borders simplified identically on both sides; gm at z4-7 is
   coarser (`GM_LOW`).
 - `stats.json`: `{layer: {level: {p2, p98, nl, bins, counts, [top, bottom],
-  [sparse_count]}}}`. `bins` are the 31 edges of 30 equal bins over p2..p98
-  (values outside are clamped into the end bins).
+  [sparse_count]}}}`; `stats/<layer>.json` holds exactly one layer's entry
+  (index.json `"stats": "stats/{layer}.json"`), for the critical path.
+  `bins` are the 31 edges of 30 equal bins over p2..p98 (values outside are
+  clamped into the end bins).
 - `search.json`: `[{id, level, name, alt, bbox, gm_name}]` for gm, wk, bu and
   BAG woonplaatsen (`level: "wp"`, skipped with a warning if PDOK is down).
 - `manifest.json`: one row per downloaded file with title, licence and year.
@@ -608,6 +610,12 @@ def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[di
                 shutil.copyfile(obj, tmp / name)
             else:
                 _write_json(tmp / name, obj)
+        # Per-layer stats: the site loads only the active layer's on the
+        # critical path; stats.json stays for About and the extremes.
+        stats_obj = files.get("stats.json")
+        if isinstance(stats_obj, dict):
+            for layer_id, entry in stats_obj.items():
+                _write_json(tmp / "stats" / f"{layer_id}.json", entry)
         if tiles:
             admin_tiles({L: levels[L] for L in config.LEVELS_ADMIN if L in levels}, tmp / "tiles")
         index = {
@@ -621,6 +629,7 @@ def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[di
             },
             "levels": entries,
             "names": "names.json",
+            "stats": "stats/{layer}.json",
             "tiles": {"url": "tiles/{z}/{x}/{y}.pbf", "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM,
                       "layers": {L: list(TILE_BANDS[L]) for L in config.LEVELS_ADMIN}},
         }

@@ -400,3 +400,20 @@ def test_admin_tiles_geometry_only(tmp_path):
     assert layers_at(10) == {"wk"}
     assert layers_at(11) == {"wk", "bu"}
     assert layers_at(13) == {"bu"}
+
+
+def test_per_layer_stats_reassemble(tmp_path):
+    stats = {"density": {"h81": {"p2": 1, "p98": 9}, "gm": {"p2": 2}}, "lbm": {"bu": {"p2": 3.7}}, "p_solar": {}}
+    site = tmp_path / "site"
+    site.mkdir()
+    out = export.write_versioned(site, _tiny_levels(), LAYERS, {"stats.json": stats}, tiles=False)
+    index = json.loads((out / "index.json").read_text())
+    assert index["stats"] == "stats/{layer}.json"
+    whole = json.loads((out / "stats.json").read_text())
+    parts = {}
+    for p in sorted((out / "stats").glob("*.json")):
+        parts[p.stem] = json.loads(p.read_text())
+    assert parts == whole == stats
+    for layer in stats:
+        assert (out / index["stats"].replace("{layer}", layer)).is_file()
+    assert "stats/density.json" in (out / "files.txt").read_text().split()
