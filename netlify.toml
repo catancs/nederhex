@@ -16,22 +16,43 @@
     Cache-Control = "public, max-age=31536000, immutable"
 
 # Vector tiles, read with HTTP range requests. The file name is fixed, so a
-# data refresh must not meet stale cached ranges: one week, no `immutable`,
+# data refresh must not meet stale cached ranges for long: one day, no `immutable`,
 # revalidated with the ETag afterwards. octet-stream keeps the CDN from
 # compressing it (a compressed response cannot answer a byte range).
 [[headers]]
-  for = "/data/*.pmtiles"
+  for = "/data/nederhex.pmtiles"
   [headers.values]
-    Cache-Control = "public, max-age=604800, stale-while-revalidate=86400"
+    Cache-Control = "public, max-age=86400, stale-while-revalidate=3600"
     Content-Type = "application/octet-stream"
 
 # Layer contract, statistics, search index and source manifest: short cache.
+# Exact paths: Netlify header patterns only take a splat as a whole segment.
 [[headers]]
-  for = "/data/*.json"
+  for = "/data/layers.json"
   [headers.values]
     Cache-Control = "public, max-age=300, must-revalidate"
 
 [[headers]]
-  for = "/*.png"
+  for = "/data/stats.json"
+  [headers.values]
+    Cache-Control = "public, max-age=300, must-revalidate"
+
+[[headers]]
+  for = "/data/search.json"
+  [headers.values]
+    Cache-Control = "public, max-age=300, must-revalidate"
+
+[[headers]]
+  for = "/data/manifest.json"
+  [headers.values]
+    Cache-Control = "public, max-age=300, must-revalidate"
+
+[[headers]]
+  for = "/og-en.png"
+  [headers.values]
+    Cache-Control = "public, max-age=86400"
+
+[[headers]]
+  for = "/og-nl.png"
   [headers.values]
     Cache-Control = "public, max-age=86400"
