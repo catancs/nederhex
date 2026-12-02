@@ -341,10 +341,36 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (level === levelAt(modeOf(current), map.getZoom())) performance.mark("nx-layer-applied");
         checkFirstPaint();
       })
-      .catch(() => {
-        // a failed file: the level stays empty; retry shortly (also unblocks the first paint)
-        setTimeout(sync, 2000);
-      });
+      .then(() => retries.delete(`${level}/${layer.id}`))
+      .catch(() => retryLater(level, layer.id));
+  }
+
+  /**
+   * A failed file leaves its level empty. One pending timer retries through
+   * `sync` with a doubling delay (2, 4, 8 s) per level and layer; after that
+   * automatic retries stop (a zoom or layer switch still calls `sync`). If the
+   * first screen never drew, `firstPaint` rejects and the app shows its
+   * existing "could not be loaded" state instead of waiting forever.
+   */
+  const RETRY_BASE_MS = 2000;
+  const RETRY_MAX = 3;
+  const retries = new Map<string, number>();
+  let retryTimer = 0;
+  function retryLater(level: LevelId, layerId: string) {
+    const key = `${level}/${layerId}`;
+    const n = (retries.get(key) ?? 0) + 1;
+    retries.set(key, n);
+    if (n > RETRY_MAX) {
+      if (!painted && level === levelAt(modeOf(current), map.getZoom()) && layerId === layerOf(current).id) {
+        rejectFirst(new Error(`values ${key} could not be loaded`));
+      }
+      return;
+    }
+    if (retryTimer) return;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = 0;
+      sync();
+    }, RETRY_BASE_MS * 2 ** (n - 1));
   }
 
   /** Whether a level's values, sparse flags and stats for a layer are all in memory. */
@@ -458,7 +484,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     styleLayer(v);
     setSelected(v.selected);
     sync();
-    if (prev.layer !== v.layer || modeOf(prev) !== modeOf(v)) prefetch();
+    if (prev.layer !== v.layer || modeOf(prev) !== modeOf(v)) {
+      drawStarted("switch");
+      prefetch();
+    }
   }
 
   const fillLayerIds = () => {
@@ -543,7 +572,11 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   /* First paint ------------------------------------------------------------------- */
 
   let resolveFirst: () => void = () => undefined;
-  const firstPaint = new Promise<void>((r) => (resolveFirst = r));
+  let rejectFirst: (err: Error) => void = () => undefined;
+  const firstPaint = new Promise<void>((res, rej) => {
+    resolveFirst = res;
+    rejectFirst = rej;
+  });
   function checkFirstPaint() {
     if (painted || !loaded) return;
     const lvl = levelAt(modeOf(current), map.getZoom());
@@ -556,6 +589,39 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     prefetch();
   }
   map.on("render", checkFirstPaint);
+
+  /* Drawn marks ------------------------------------------------------------------- */
+
+  /**
+   * After a camera change or a layer switch, `performance.mark("nx-drawn")` is
+   * recorded at the first rendered frame in which every level drawn on screen
+   * has the active layer's values applied and its tiles loaded (and the admin
+   * outlines too, once added). Unlike map "idle" this ignores the basemap. The
+   * mark's detail holds the cause ("zoom", "move" or "switch") and the time
+   * since the last change. Read by the performance harness and the ?perf=1 box.
+   */
+  let drawPending: { cause: "zoom" | "move" | "switch"; since: number } | null = null;
+  function drawStarted(cause: "zoom" | "move" | "switch") {
+    if (!painted) return;
+    const keep = drawPending && (drawPending.cause === "switch" || (drawPending.cause === "zoom" && cause === "move"));
+    drawPending = { cause: keep && drawPending ? drawPending.cause : cause, since: performance.now() };
+  }
+  function checkDrawn() {
+    if (!drawPending || !loaded) return;
+    const layer = layerOf(current);
+    const z = map.getZoom();
+    for (const l of drawnLevels(current)) {
+      if (!onScreen(l, z)) continue;
+      if (applied[l] !== layer.id || !hasSource(l) || !map.isSourceLoaded(sourceOf(l))) return;
+    }
+    if (adminAdded && !map.isSourceLoaded(ADMIN_SOURCE)) return;
+    const { cause, since } = drawPending;
+    drawPending = null;
+    performance.mark("nx-drawn", { detail: { cause, ms: Math.round(performance.now() - since) } });
+  }
+  map.on("zoom", () => drawStarted("zoom"));
+  map.on("move", () => drawStarted("move"));
+  map.on("render", checkDrawn);
 
   // our sources and layers go in as soon as the style is parsed, not on "load"
   // (which waits for basemap tiles, sprite and glyphs): hexes can draw first

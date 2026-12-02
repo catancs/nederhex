@@ -19,6 +19,7 @@ import { createModeToggle } from "./ui/modeToggle";
 import { attachSheet } from "./ui/sheet";
 import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
+import { mountPerfOverlay } from "./ui/perfOverlay";
 import { DEFAULT_LAYER, DEFAULT_ZOOM, formatHash, parseHash } from "./urlstate";
 
 /** Resolved at the first frame that draws our data (for the performance harness, in production too). */
@@ -200,6 +201,11 @@ async function boot(root: HTMLElement) {
         // a file failed to load: pause, then retry a bounded number of times
         if (gen !== selGen) return;
         if (attempt === TRIES) return emit({ level, id: sel.id, props: null, unavailable: true });
+        // a fast failure skipped the loading state above: show it while waiting to retry
+        if (!shownLoading) {
+          shownLoading = true;
+          emit({ level, id: sel.id, props: null });
+        }
         await new Promise((r) => setTimeout(r, 1500));
         if (gen !== selGen) return;
         continue;
@@ -308,6 +314,7 @@ async function boot(root: HTMLElement) {
 }
 
 const root = document.getElementById("app")!;
+mountPerfOverlay();
 boot(root).catch((err) => {
   console.error(err);
   root.removeAttribute("aria-busy");
