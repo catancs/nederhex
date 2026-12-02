@@ -85,7 +85,7 @@ Error bars:
 
 - **Workers are not CPU-throttled.** `Emulation.setCPUThrottlingRate` only works on page targets. Chrome 149 answers "Operation is only supported for pages, not workers" for worker targets, and a busy loop in a worker runs at full speed while the main thread is slowed 4x. Work moved into a worker (MapLibre tile parsing today, hex polygon building later) therefore looks faster than it would on a phone. This flatters worker-heavy designs in before/after comparisons. Read worker-heavy gains as an upper bound.
 - **The GPU is a desktop GPU.** An Apple M4 through ANGLE/Metal is far faster than a phone GPU. Draw-bound costs are underestimated.
-- **The edge cache is not controlled.** The baseline saw 0 cache hits over 21 `/data/` responses per run (`fwd=miss`), because PMTiles range responses are not cached by Netlify. HTML and JS may be warm after run 1. Compare runs by `own_data_cache` when the edge state matters, for example after a CDN warm-up.
+- **The edge cache is not controlled.** The baseline saw 0 cache hits over 21 `/data/` responses per run (`fwd=miss`). That includes `layers.json` and `stats.json`, not only the PMTiles range requests. HTML and JS may be warm after run 1. Compare runs by `own_data_cache` when the edge state matters, for example after a CDN warm-up.
 - **Lighthouse misses the map.** Lighthouse's LCP is the page text (LCP = FCP of about 0.8 s), because the WebGL canvas is not an LCP candidate. Its score therefore barely reflects when the hexes appear. `first_hex_ms` is the metric that matters. Lighthouse TBT also depends heavily on host load: an exploratory run on a busy machine scored 72 (TBT 2038 ms) against 100 on a quiet one. The spec's earlier 81 is in that same spread.
 
 ## Baseline 2026-12-02 (live, PMTiles build)
@@ -106,4 +106,4 @@ Error bars:
 
 Lighthouse mobile: median score 100 over 4 runs (TBT 3 to 83 ms, FCP and LCP about 0.8 s, Speed Index about 2.2 s).
 
-Two observations. First, our own data is only 13% of the bytes before first paint, and the basemap (1.54 MB) dominates the Slow 4G first hex. Second, the layer switch is CPU-bound today (about 315 ms with no network), because every switch re-filters and re-colours tiles that hold all values.
+Two observations. First, our own data is only 13% of the bytes before first paint, and the basemap (1.54 MB) dominates the Slow 4G first hex. Second, the layer switch is a fixed floor, not CPU work. It takes about 315 ms at z7 and at z10.2, on both networks, and with the CPU at 1x or 4x. A probe saw the hashchange handled after about 8 ms, the first frame after about 15 ms, then about 38 frames until `idle` at about 315 ms. That is MapLibre's default 300 ms paint-property transition (`setPaintProperty` on `fill-color`). A data-layer redesign alone will not move this number. Setting the style `transition` to `{ duration: 0 }` (or a shorter crossfade on purpose) is what removes it.
