@@ -19,37 +19,38 @@
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
 
-# Vector tiles, read with HTTP range requests. The file name is fixed, so a
-# data refresh must not meet stale cached ranges for long: one day, no `immutable`,
-# revalidated with the ETag afterwards. octet-stream keeps the CDN from
-# compressing it (a compressed response cannot answer a byte range).
+# Versioned data: site/public/data/<hash>/ is named after a hash of its
+# content, so a file under it never changes: cache for a year. `:version`
+# matches only the hash segment, so this rule does not also match
+# /data/current.json (overlapping rules would join their Cache-Control values).
+# files.txt (the version's file list) is read by the site and the CDN warm-up.
 [[headers]]
-  for = "/data/nederhex.pmtiles"
+  for = "/data/:version/*"
   [headers.values]
-    Cache-Control = "public, max-age=86400, stale-while-revalidate=3600"
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# The pointer to the current version: short, so a data refresh shows within a minute.
+[[headers]]
+  for = "/data/current.json"
+  [headers.values]
+    Cache-Control = "public, max-age=60, must-revalidate"
+
+# Admin geometry tiles (uncompressed MVT; the CDN compresses on the fly).
+[[headers]]
+  for = "/data/:version/tiles/*"
+  [headers.values]
+    Content-Type = "application/x-protobuf"
+
+# Binary id lists, sparse bitsets and value files.
+[[headers]]
+  for = "/data/:version/hex/*"
+  [headers.values]
     Content-Type = "application/octet-stream"
 
-# Layer contract, statistics, search index and source manifest: short cache.
-# Exact paths: Netlify header patterns only take a splat as a whole segment.
 [[headers]]
-  for = "/data/layers.json"
+  for = "/data/:version/values/*"
   [headers.values]
-    Cache-Control = "public, max-age=300, must-revalidate"
-
-[[headers]]
-  for = "/data/stats.json"
-  [headers.values]
-    Cache-Control = "public, max-age=300, must-revalidate"
-
-[[headers]]
-  for = "/data/search.json"
-  [headers.values]
-    Cache-Control = "public, max-age=300, must-revalidate"
-
-[[headers]]
-  for = "/data/manifest.json"
-  [headers.values]
-    Cache-Control = "public, max-age=300, must-revalidate"
+    Content-Type = "application/octet-stream"
 
 [[headers]]
   for = "/og-en.png"
