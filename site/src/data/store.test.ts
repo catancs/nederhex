@@ -256,10 +256,25 @@ describe("store", () => {
       },
     });
     await store.init();
-    const cancel = store.prefetch(["h9", "gm"], ["density", "elev_med"]);
+    const cancel = store.prefetch([
+      [
+        { kind: "ids", level: "h9" },
+        { kind: "values", level: "gm", layer: "density" },
+      ],
+      [
+        { kind: "values", level: "h9", layer: "density" },
+        { kind: "values", level: "h9", layer: "elev_med" },
+        { kind: "values", level: "gm", layer: "elev_med" },
+      ],
+    ]);
     await flush();
     expect(f.calls.length).toBe(2); // nothing fetched before idle time
-    expect(idle.length).toBe(1); // one file at a time
+    expect(idle.length).toBe(2); // two files at a time
+    idle.shift()!();
+    idle.shift()!();
+    await flush();
+    // one lane per queue: the head of each starts first
+    expect(f.calls.slice(2, 4).map((u) => u.replace(/^.*\/(hex|values)\//, "$1/"))).toEqual(["hex/h9.ids.bin", "values/h9/density.bin"]);
     while (idle.length) {
       idle.shift()!();
       await flush();
@@ -276,7 +291,7 @@ describe("store", () => {
     const idle2: (() => void)[] = [];
     const s2 = createStore("/", { fetch: f2.fetch, idle: (cb) => (idle2.push(cb), () => idle2.splice(idle2.indexOf(cb), 1)) });
     await s2.init();
-    const cancel2 = s2.prefetch(["h81"], ["density", "elev_med"]);
+    const cancel2 = s2.prefetch([[{ kind: "values", level: "h81", layer: "density" }]]);
     cancel2();
     while (idle2.length) {
       idle2.shift()!();

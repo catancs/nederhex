@@ -1,4 +1,5 @@
 import { sparseApplies } from "../layers";
+import type { PrefetchItem } from "../prefetchPlan";
 import type { Layer } from "../types";
 import { decodeBitset, decodeIds, decodeValues, type ValueType } from "./decode";
 import { assembleCollection, buildHexCollection, type HexCollection, HEX_KM2 } from "./hexgeom";
@@ -98,10 +99,8 @@ export interface WorkerLike {
 }
 
 export interface PrefetchOptions {
-  /** Hex levels whose polygons are prepared for tiling (default: every hex level in `levels`). */
-  geometry?: string[];
-  /** Levels that also get the layers after the first (default: every level in `levels`). */
-  others?: string[];
+  /** Files fetched at the same time. Default 2. */
+  concurrency?: number;
 }
 
 export interface StoreOptions {
@@ -123,17 +122,21 @@ export interface Store {
   names(): Promise<Names>;
   hexCollection(level: string): Promise<HexCollection>;
   /**
-   * Fetches (and for hex levels builds polygons of) levels and layers at idle
-   * time, one file at a time. Replaces the previous prefetch's queue; returns
-   * a cancel function. Never aborts a request a foreground caller shares.
+   * Fetches (and for hex levels builds polygons of) the items of each queue
+   * in order at idle time, a few files at a time: lane i works on queue i
+   * and helps the others once its own is empty (see `prefetchPlan`). Items
+   * the index does not have are skipped. Replaces the previous prefetch;
+   * returns a cancel function. Never aborts a request a foreground caller shares.
    */
-  prefetch(levels: string[], layers: string[], opts?: PrefetchOptions): () => void;
+  prefetch(queues: PrefetchItem[][], opts?: PrefetchOptions): () => void;
   /** Gets a hex level ready for tiling (ids loaded, hexes projected in the worker). */
   prepareHex(level: string): Promise<void>;
   /** Mapbox Vector Tile bytes of a hex level's tile z/x/y (empty when no hex touches it). */
   hexTile(level: string, z: number, x: number, y: number): Promise<ArrayBuffer>;
   /** Step of a layer's value file at a level (quantisation), or 0 when unknown. */
   step(level: string, layer: string): number;
+  /** A level's id list if it is loaded (no fetch). */
+  idsLoaded(level: string): LevelIds | undefined;
   /** Id of feature i (hex `{level}_{q}_{r}`, CBS code for areas) once `ids(level)` is loaded. */
   idAt(level: string, index: number): string | undefined;
   /** Called after each value file loads (also by prefetch); returns an unsubscribe function. */
@@ -367,52 +370,61 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     return ask({ type: "tile", level, z, x, y }, [], (d) => d.tile as ArrayBuffer, onMain);
   };
 
-  // prefetch: one sequential idle-time queue, replaced by each call
+  // prefetch: an idle-time queue run by a few lanes, replaced by each call
   let cancelCurrent: (() => void) | null = null;
-  const prefetch = (levels: string[], layers: string[], popts: PrefetchOptions = {}): (() => void) => {
+  const prefetch = (queues: PrefetchItem[][], popts: PrefetchOptions = {}): (() => void) => {
     cancelCurrent?.();
     let cancelled = false;
-    let cancelIdle: (() => void) | null = null;
+    const cancelIdle = new Set<() => void>();
     const cancel = () => {
       cancelled = true;
-      cancelIdle?.();
-      cancelIdle = null;
+      for (const c of cancelIdle) c();
+      cancelIdle.clear();
       if (cancelCurrent === cancel) cancelCurrent = null;
     };
     cancelCurrent = cancel;
 
-    const plan = (idx: Index): (() => Promise<unknown>)[] => {
-      const tasks: (() => Promise<unknown>)[] = [];
-      const present = levels.filter((l) => idx.levels[l]);
-      const [first, ...rest] = layers;
-      for (const l of present) {
-        // admin id lists are only needed to resolve a selection, loaded then
-        if (HEX_KM2[l] !== undefined) tasks.push(() => ids(l));
-        if (idx.levels[l].sparse) tasks.push(() => sparse(l));
-        if (first !== undefined && idx.levels[l].layers[first]) tasks.push(() => values(l, first));
-        const geometry = popts.geometry ?? levels;
-        if (HEX_KM2[l] !== undefined && geometry.includes(l)) tasks.push(() => prepareHex(l));
+    const run = (idx: Index, item: PrefetchItem): Promise<unknown> | null => {
+      const l = idx.levels[item.level];
+      if (!l) return null;
+      switch (item.kind) {
+        case "ids":
+          return ids(item.level);
+        case "sparse":
+          return l.sparse ? sparse(item.level) : null;
+        case "values":
+          return l.layers[item.layer] ? values(item.level, item.layer) : null;
+        case "prepare":
+          return HEX_KM2[item.level] !== undefined ? prepareHex(item.level) : null;
       }
-      const others = present.filter((l) => (popts.others ?? levels).includes(l));
-      for (const layer of rest)
-        for (const l of others) if (idx.levels[l].layers[layer]) tasks.push(() => values(l, layer));
-      return tasks;
     };
 
-    const step = (tasks: (() => Promise<unknown>)[]) => {
-      if (cancelled || tasks.length === 0) return;
-      cancelIdle = idle(() => {
-        cancelIdle = null;
+    // lane i takes from queue i (mod the number of queues), else from any queue with items left
+    const take = (qs: PrefetchItem[][], i: number): PrefetchItem | undefined => {
+      const own = qs[i % qs.length];
+      if (own?.length) return own.shift();
+      return qs.find((q) => q.length)?.shift();
+    };
+    const lane = (idx: Index, qs: PrefetchItem[][], i: number) => {
+      if (cancelled || !qs.some((q) => q.length)) return;
+      const c = idle(() => {
+        cancelIdle.delete(c);
         if (cancelled) return;
-        const task = tasks.shift()!;
-        task()
-          .catch(() => undefined)
-          .then(() => step(tasks));
+        // items with nothing to fetch do not use up an idle slot
+        let p: Promise<unknown> | null = null;
+        for (let item = take(qs, i); !p && item; item = p ? undefined : take(qs, i)) p = run(idx, item);
+        if (!p) return;
+        p.catch(() => undefined).then(() => lane(idx, qs, i));
       });
+      cancelIdle.add(c);
     };
 
     init()
-      .then((idx) => step(plan(idx)))
+      .then((idx) => {
+        const qs = queues.map((q) => q.slice());
+        const n = Math.max(1, popts.concurrency ?? 2);
+        for (let i = 0; i < n; i++) lane(idx, qs, i);
+      })
       .catch(() => undefined);
     return cancel;
   };
@@ -472,6 +484,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       valueListeners.add(fn);
       return () => valueListeners.delete(fn);
     },
+    idsLoaded: (level) => loadedIds.get(level),
     idAt: (level, i) => {
       const list = loadedIds.get(level);
       if (!list || i < 0) return undefined;

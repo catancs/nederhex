@@ -7,6 +7,10 @@ import { createAdminTiles } from "./adminTiles";
 import { placeProps, type Props } from "./place";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
+import { hexesInBox } from "./data/hexgeom";
+import { prefetchPlan } from "./prefetchPlan";
+import { createRetry } from "./retry";
+import { createWriteQueue } from "./writeQueue";
 import { ADMIN_LEVELS, ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
 import { MAX_ZOOM, MIN_ZOOM } from "./urlstate";
 
@@ -71,6 +75,12 @@ const sourceOf = (l: LevelId) => (isHex(l) ? `nx-${l}` : ADMIN_SOURCE);
 const HEX_MAXZOOM: Record<string, number> = { h81: 8, h9: 10, h1: 12 };
 /** A level is "near" (loaded and prepared ahead) within this many zoom steps of its band. */
 const NEAR = 1;
+/** Levels with more places than this are written view first, the rest in idle-time slices (h1, bu). */
+const CHUNK_OVER = 5000;
+/** Fill opacity factor while a level waits for the new layer's values (the old colours are still in feature state). */
+const PENDING_DIM = 0.3;
+/** Feature state of a cleared place: nothing drawn (see `clearStates`). */
+const CLEARED = { v: null, k: -1 };
 
 function labelExpression(lang: string): ExpressionSpecification {
   return ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]];
@@ -117,8 +127,16 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   let loaded = false;
   let adminAdded = false;
   let painted = false;
-  /** Layer whose values are in each level's feature state ("" when cleared). */
+  /**
+   * Layer whose values are drawn at each level ("" when none): written for
+   * the places in view, perhaps still being written elsewhere (`writes`).
+   */
   const applied: Record<string, string> = {};
+  /** Whether a level's feature state holds values of some layer (false: never written, or cleared). */
+  const filled: Record<string, boolean> = {};
+  /** Levels dimmed while they wait for the active layer's values. */
+  const dimmed: Record<string, boolean> = {};
+  const writes = createWriteQueue();
   const guards: Record<string, LatestOnly> = {};
   for (const l of ALL_LEVELS) guards[l] = new LatestOnly();
   /** Last position the map reported or was sent to; only other changes (hash edits) move the map. */
@@ -304,26 +322,92 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   };
   const near = (l: LevelId, z: number) => z >= BANDS[l].min - NEAR && z < BANDS[l].max + NEAR;
 
-  function writeStates(level: LevelId, layer: Layer) {
+  /**
+   * Indices of a level's places in or near the view, or null when that is
+   * not known (then everything is written at once). Hexes: from their axial
+   * ids and the view box; areas: the features of the loaded tiles.
+   */
+  function inView(level: LevelId): number[] | null {
+    if (isHex(level)) {
+      const qr = store.idsLoaded(level);
+      if (!(qr instanceof Int16Array)) return null;
+      const b = map.getBounds();
+      return hexesInBox(level, qr, [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);
+    }
+    if (!map.getSource(ADMIN_SOURCE)) return null;
+    const out: number[] = [];
+    for (const f of map.querySourceFeatures(ADMIN_SOURCE, { sourceLayer: level })) {
+      const i = Number(f.id);
+      if (Number.isInteger(i)) out.push(i);
+    }
+    return out;
+  }
+
+  /**
+   * Writes a feature state per place of a level. Small levels at once; large
+   * ones (h1, bu) the places in view at once and the rest in idle-time slices
+   * (`writes`), which a later write of the level replaces. Places that come
+   * into view before their turn are written before the frame (`flushVisible`).
+   */
+  function writeLevel(level: LevelId, state: (i: number) => object | undefined) {
     const n = index.levels[level]?.count ?? 0;
-    for (let i = 0; i < n; i++) {
-      const st = store.stateAt(level, layer, i);
+    const write = (i: number) => {
+      const st = state(i);
       if (st) map.setFeatureState(target(level, i), st);
+    };
+    const visible = onScreen(level, map.getZoom());
+    const first = n > CHUNK_OVER ? (visible ? inView(level) : []) : null;
+    if (!first) {
+      writes.cancel(level);
+      for (let i = 0; i < n; i++) write(i);
+      return;
+    }
+    writes.start(level, n, write, { first, priority: visible ? 0 : 1 });
+  }
+
+  /** Writes the places that are in view now for every unfinished write of a level on screen. */
+  function flushVisible() {
+    const jobs = writes.jobs();
+    if (!jobs.length) return;
+    const z = map.getZoom();
+    const drawn = drawnLevels(current);
+    for (const job of jobs) {
+      const level = job.key as LevelId;
+      if (!drawn.includes(level) || !onScreen(level, z)) continue;
+      const idx = inView(level);
+      if (idx) job.flush(idx);
+      else job.finish();
     }
   }
 
   /**
-   * Clear a level's values (nothing drawn) rather than show another layer's
-   * colours. Written as k = -1 per place, not with removeFeatureState: after a
-   * whole-layer removal MapLibre (5.24) also drops falsy props set in the same
-   * frame (`if (!newState[prop])`), which would erase k = 0 of the next layer.
-   * maplibre-gl is pinned for this: re-check SourceFeatureState.updateState on upgrade.
+   * While a level waits for the new layer's values its feature state still
+   * holds the old layer: dim its fills (one paint change, camera-only
+   * opacity, so no tile reload) rather than write 36k states twice. The
+   * values replace the old ones when they arrive; a failed load clears them.
+   */
+  function dim(level: LevelId, on: boolean) {
+    if (!!dimmed[level] === on || !map.getLayer(id.fill(level))) return;
+    dimmed[level] = on;
+    const f = on ? PENDING_DIM : 1;
+    map.setPaintProperty(id.fill(level), "fill-opacity", crossfadeOpacity(level, 0.86 * f));
+    if (isHex(level)) map.setPaintProperty(id.sparse(level), "fill-opacity", crossfadeOpacity(level, 0.92 * f));
+  }
+
+  /**
+   * Clear a level's values (nothing drawn) after its new values failed to
+   * load, rather than show another layer's colours. Written as k = -1 per
+   * place, not with removeFeatureState: after a whole-layer removal MapLibre
+   * (5.24) also drops falsy props set in the same frame (`if (!newState[prop])`),
+   * which would erase k = 0 of the next layer. A layer switch itself never
+   * clears (values overwrite values; see `dim`), so this path is the only
+   * one. maplibre-gl is pinned for this: re-check SourceFeatureState.updateState on upgrade.
    */
   function clearStates(level: LevelId) {
-    if (applied[level] === "") return;
     applied[level] = "";
-    const n = index.levels[level]?.count ?? 0;
-    for (let i = 0; i < n; i++) map.setFeatureState(target(level, i), { v: null, k: -1 });
+    if (!filled[level]) return;
+    filled[level] = false;
+    writeLevel(level, () => CLEARED);
   }
 
   /** Paint and feature state of a level for a layer, together, once its values, sparse flags and stats are in. */
@@ -332,17 +416,27 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     if (!hasSource(level)) return;
     const needs: Promise<unknown>[] = [store.values(level, layer.id), deps.statsFor(layer.id)];
     if (sparseApplies(layer, level)) needs.push(store.sparse(level));
+    const key = `${level}/${layer.id}`;
     void guards[level]
       .run(Promise.all(needs), () => {
         if (layerOf(current).id !== layer.id || !hasSource(level)) return;
         map.setPaintProperty(id.fill(level), "fill-color", fillColour(layer, level, deps.stats, tol(level, layer.id)));
-        writeStates(level, layer);
+        writeLevel(level, (i) => store.stateAt(level, layer, i));
+        filled[level] = true;
         applied[level] = layer.id;
+        dim(level, false);
         if (level === levelAt(modeOf(current), map.getZoom())) performance.mark("nx-layer-applied");
         checkFirstPaint();
       })
-      .then(() => retries.delete(`${level}/${layer.id}`))
-      .catch(() => retryLater(level, layer.id));
+      .then(() => retry.succeeded(key))
+      .catch(() => {
+        // never leave the old layer's colours (dimmed) under the new legend while retrying
+        if (layerOf(current).id === layer.id && applied[level] !== layer.id) {
+          clearStates(level);
+          dim(level, false);
+        }
+        retry.failed(key);
+      });
   }
 
   /**
@@ -352,26 +446,19 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
    * first screen never drew, `firstPaint` rejects and the app shows its
    * existing "could not be loaded" state instead of waiting forever.
    */
-  const RETRY_BASE_MS = 2000;
-  const RETRY_MAX = 3;
-  const retries = new Map<string, number>();
-  let retryTimer = 0;
-  function retryLater(level: LevelId, layerId: string) {
-    const key = `${level}/${layerId}`;
-    const n = (retries.get(key) ?? 0) + 1;
-    retries.set(key, n);
-    if (n > RETRY_MAX) {
+  const retry = createRetry({
+    schedule: (fn, ms) => {
+      const t = window.setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+    retry: () => sync(),
+    giveUp: (key) => {
+      const [level, layerId] = key.split("/");
       if (!painted && level === levelAt(modeOf(current), map.getZoom()) && layerId === layerOf(current).id) {
         rejectFirst(new Error(`values ${key} could not be loaded`));
       }
-      return;
-    }
-    if (retryTimer) return;
-    retryTimer = window.setTimeout(() => {
-      retryTimer = 0;
-      sync();
-    }, RETRY_BASE_MS * 2 ** (n - 1));
-  }
+    },
+  });
 
   /** Whether a level's values, sparse flags and stats for a layer are all in memory. */
   const valuesIn = (l: LevelId, layer: Layer) =>
@@ -389,30 +476,41 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     const layer = layerOf(current);
     const z = map.getZoom();
     for (const l of drawnLevels(current)) {
-      if (applied[l] === layer.id || !hasSource(l)) continue;
-      // clear only when the new values must still load (with them in memory the apply below is immediate)
-      if (onScreen(l, z) && applied[l] && !valuesIn(l, layer)) clearStates(l);
+      if (!hasSource(l)) continue;
+      if (applied[l] === layer.id) {
+        // back to the layer still drawn here before another one arrived
+        if (dimmed[l]) {
+          guards[l].cancel();
+          dim(l, false);
+        }
+        continue;
+      }
+      // dim only when the new values must still load (with them in memory the apply below is immediate)
+      if (onScreen(l, z) && filled[l] && !valuesIn(l, layer)) dim(l, true);
       if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
     }
     // the next hex level's polygons are prepared in the worker before its band is reached
     if (modeOf(current) === "hexes") for (const l of HEX_LEVELS) if (near(l, z)) void store.prepareHex(l).catch(() => undefined);
   }
 
-  /** Idle-time loading after the first paint: other levels' active layer, then other layers for what is on screen. */
+  /** Idle-time loading after the first paint: other layers of what is on screen first, then adjacent levels (see `prefetchPlan`). */
   function prefetch() {
     if (!painted) return;
     const layer = layerOf(current);
-    const mode = modeOf(current);
     const z = map.getZoom();
-    const levels = drawnLevels(current);
-    const visible = levels.filter((l) => near(l, z));
-    const others = ALL_LEVELS.filter((l) => !levels.includes(l) && layer.levels.includes(l));
-    const order = [...visible, ...levels.filter((l) => !visible.includes(l)), ...others];
-    const rest = deps.contract.layers.filter((l) => l.id !== layer.id).map((l) => l.id);
-    store.prefetch(order, [layer.id, ...rest], {
-      geometry: mode === "hexes" ? visible.filter(isHex) : [],
-      others: visible,
+    const drawn = drawnLevels(current);
+    const shown = drawn.filter((l) => onScreen(l, z));
+    const plan = prefetchPlan({
+        layer: layer.id,
+        layers: deps.contract.layers,
+        drawn,
+        onScreen: shown,
+        adjacent: drawn.filter((l) => !shown.includes(l) && near(l, z)),
+        otherMode: ALL_LEVELS.filter((l) => !drawn.includes(l) && layer.levels.includes(l)),
+        isHex,
+        hexMode: modeOf(current) === "hexes",
     });
+    store.prefetch([plan.levels, plan.layers]);
   }
 
   function styleLayer(v: View) {
@@ -554,7 +652,12 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     prefetch();
   });
   map.on("zoom", sync);
-  // values prefetched for a drawn level go into feature state at idle time, not during the next zoom
+  // places coming into view while a level is still being written get their state before the frame
+  map.on("move", flushVisible);
+  map.on("sourcedata", (e) => {
+    if ((e as { tile?: unknown }).tile && writes.jobs().length) flushVisible();
+  });
+  // values prefetched for a drawn level go into feature state at idle time (in slices), not during the next zoom
   let warmQueued = false;
   store.onValues((level, layerId) => {
     if (!loaded || warmQueued || layerId !== layerOf(current).id || !drawnLevels(current).includes(level as LevelId)) return;
