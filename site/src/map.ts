@@ -4,8 +4,10 @@ import maplibregl, {
   type MapGeoJSONFeature,
   type Map as MLMap,
 } from "maplibre-gl";
-import { Protocol } from "pmtiles";
+import { PMTiles, Protocol } from "pmtiles";
+import { lookupFeature } from "./featureLookup";
 import { BANDS, levelAt, outlineAt } from "./bands";
+import { MAX_BOUNDS, NL_FIT } from "./bounds";
 import { fillExpression, hasValueFilter, noValueFilterAt, SPARSE_COLOUR, sparseFilter } from "./layers";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
@@ -15,10 +17,7 @@ import { MAX_ZOOM, MIN_ZOOM } from "./urlstate";
 export const POSITRON = "https://tiles.openfreemap.org/styles/positron";
 export const SOURCE = "nederhex";
 const TILES_FILE = "data/nederhex.pmtiles";
-/** Panning stops a little outside the country. */
-const MAX_BOUNDS: [number, number, number, number] = [1.2, 49.8, 9.4, 54.4];
-/** Tight country bbox used for the first fit when no position is shared. */
-export const NL_FIT: [number, number, number, number] = [3.36, 50.75, 7.23, 53.56];
+export { NL_FIT };
 
 export type Props = Record<string, string | number | boolean | null | undefined>;
 
@@ -41,6 +40,8 @@ export interface MapController {
   visibleLevel(): LevelId;
   /** Properties of the selected feature if its tile is loaded. */
   selectedProperties(): Props | null;
+  /** Properties of any place read from the archive (off-screen selections); bbox helps admin areas. */
+  lookup(level: string, id: string, bbox?: [number, number, number, number] | null): Promise<Props | null>;
   /** Outline places whose value lies in [min, max) at the visible level; null clears. */
   highlightRange(range: { min: number; max: number } | null): void;
   /** Fit a [w, s, e, n] box (search results), optionally keeping the zoom inside a band. */
@@ -60,18 +61,21 @@ const id = {
 const isHex = (l: LevelId) => HEX_LEVELS.includes(l);
 const NONE: FilterSpecification = ["boolean", false];
 
-let protocolAdded = false;
+let protocol: Protocol | null = null;
 
 function labelExpression(lang: string): ExpressionSpecification {
   return ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]];
 }
 
 export function createMap(container: HTMLElement, view: View, deps: MapDeps): MapController {
-  if (!protocolAdded) {
-    const protocol = new Protocol();
+  if (!protocol) {
+    protocol = new Protocol();
     maplibregl.addProtocol("pmtiles", protocol.tile);
-    protocolAdded = true;
   }
+  // one archive instance shared by the map and off-screen lookups (one header, one cache)
+  const tilesUrl = new URL(TILES_FILE, new URL(import.meta.env.BASE_URL, location.href)).href;
+  const archive = new PMTiles(tilesUrl);
+  protocol.add(archive);
   const layersById = new Map(deps.contract.layers.map((l) => [l.id, l]));
   let current = view;
   let hovered: { level: LevelId; id: string } | null = null;
@@ -111,8 +115,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   function addLayers() {
     const { image, pixelRatio } = hatchImage();
     if (!map.hasImage("nx-hatch")) map.addImage("nx-hatch", image, { pixelRatio });
-    const url = "pmtiles://" + new URL(TILES_FILE, new URL(import.meta.env.BASE_URL, location.href)).href;
-    map.addSource(SOURCE, { type: "vector", url, promoteId: "id" });
+    map.addSource(SOURCE, { type: "vector", url: "pmtiles://" + tilesUrl, promoteId: "id" });
     const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
     const band = (l: LevelId) => ({ minzoom: BANDS[l].min, maxzoom: Math.min(24, BANDS[l].max) });
     const selectedOrHover: ExpressionSpecification = [
@@ -338,6 +341,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     ready,
     visibleLevel: () => levelAt(modeOf(current), map.getZoom()),
     selectedProperties,
+    lookup: (level, id, bbox) =>
+      lookupFeature((z, x, y) => archive.getZxy(z, x, y), level, id, bbox) as Promise<Props | null>,
     highlightRange(range) {
       const layer = layerOf(current);
       for (const l of ALL_LEVELS) {

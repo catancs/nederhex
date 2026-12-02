@@ -25,7 +25,7 @@ function zoomFor(level: string): { minZoom?: number; maxZoom?: number } {
  * legend, extremes and the About page. Reads and writes view state through
  * `app.store`; selection properties arrive through `app.onSelect`.
  */
-export function mountPanel(app: App): void {
+export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | null>): void {
   const { slots, store, contract, stats } = app;
   let sel: Selection = null;
   /** Bumped on every onSelect (also when properties fill in for the same place). */
@@ -50,6 +50,7 @@ export function mountPanel(app: App): void {
   const search = createSearch({
     onPick: (e) => goTo(e),
     onFocus: () => {
+      void ensureSearch();
       if (window.matchMedia("(max-width: 760px)").matches) app.sheet.expand();
     },
   });
@@ -64,15 +65,21 @@ export function mountPanel(app: App): void {
   });
   brandSlot?.append(searchBtn);
 
-  fetch(dataUrl("search.json"))
-    .then((r) => (r.ok ? r.json() : []))
-    .then((entries: SearchEntry[]) => {
-      if (!Array.isArray(entries)) return;
+  /** Load the search index once (lazily) and fill the lookup tables. */
+  let searchLoaded: Promise<void> | null = null;
+  function ensureSearch(): Promise<void> {
+    searchLoaded ??= loadSearch().then((entries) => {
+      if (!entries) {
+        searchLoaded = null; // retry on the next focus
+        return;
+      }
       for (const e of entries) byId.set(e.id, e);
       search.setEntries(entries);
       refresh();
-    })
-    .catch(() => {});
+    });
+    return searchLoaded;
+  }
+  search.input.addEventListener("pointerdown", () => void ensureSearch(), { passive: true });
 
   /* Card, legend, extremes ---------------------------------------------- */
 
@@ -84,8 +91,10 @@ export function mountPanel(app: App): void {
   slots.legend.replaceChildren(legend.el);
 
   const extremes = createExtremes((e) => {
-    const entry = byId.get(e.id);
-    goTo(entry ?? { id: e.id, level: "gm" });
+    // the bbox comes from the search index; wait for it on the first pick
+    const go = () => goTo(byId.get(e.id) ?? { id: e.id, level: "gm" });
+    if (byId.has(e.id)) go();
+    else void ensureSearch().then(go);
   });
   slots.extremes.append(extremes.el);
 
@@ -167,6 +176,8 @@ export function mountPanel(app: App): void {
 
   app.onSelect((s) => {
     sel = s;
+    // an area's card names it from the index when its tile is not loaded yet
+    if (s && !s.level.startsWith("h") && !byId.size) void ensureSearch();
     selVersion++;
     refresh();
   });

@@ -6,6 +6,7 @@ import { loadContract, loadStats } from "./layers";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
+import { dropUnknownSelection, loadSearch } from "./searchData";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import type { LevelId } from "./types";
 import { createAttribution } from "./ui/attribution";
@@ -15,33 +16,17 @@ import { createModeToggle } from "./ui/modeToggle";
 import { attachSheet } from "./ui/sheet";
 import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
-import { formatHash, parseHash, selectionKnown } from "./urlstate";
+import { formatHash, parseHash } from "./urlstate";
 
-/** Admin ids from search.json (Task 11/12); null when it is not there yet. */
-async function loadSearchIds(): Promise<Set<string> | null> {
-  try {
-    const res = await fetch(`${import.meta.env.BASE_URL}data/search.json`);
-    if (!res.ok) return null;
-    const entries = (await res.json()) as { id?: string }[];
-    return Array.isArray(entries) ? new Set(entries.map((e) => String(e.id))) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Drop a selected admin id that the search index does not know. */
-function known(view: View, adminIds: Set<string> | null): View {
-  return view.selected && !selectionKnown(view.selected, adminIds) ? { ...view, selected: null } : view;
-}
-
+const SEARCH_URL = `${import.meta.env.BASE_URL}data/search.json`;
 async function boot(root: HTMLElement) {
   root.setAttribute("aria-busy", "true");
-  const [contract, stats, adminIds] = await Promise.all([loadContract(), loadStats(), loadSearchIds()]);
+  const [contract, stats] = await Promise.all([loadContract(), loadStats()]);
   const layers = contract.layers;
   // `#about` is a page over the map, not map state: boot the default view under it
   const aboutAtBoot = isAboutHash(location.hash);
   const hadHash = location.hash.length > 1 && !aboutAtBoot;
-  const initial = known(parseHash(aboutAtBoot ? "" : location.hash, layers), adminIds);
+  const initial = parseHash(aboutAtBoot ? "" : location.hash, layers);
   setLang(initial.lang);
   const store = initStore(initial);
   const layerOf = (v: View) => layers.find((l) => l.id === v.layer) ?? layers[0];
@@ -137,13 +122,32 @@ async function boot(root: HTMLElement) {
   // tiles once the place is on screen. Until then listeners get props: null
   // (the card can show a neutral state); a later idle fills them in. A place
   // is never dropped just because its tile is not loaded.
+  // If the place is off screen (a shared link positioned elsewhere, or a
+  // zoom where its level is not drawn), read it from the archive instead.
+  let lookedUp = "";
+  async function lookupPending() {
+    const sel = store.get().selected;
+    if (!sel) return;
+    const key = `${sel.level}/${sel.id}`;
+    if (key === lookedUp) return;
+    lookedUp = key;
+    let bbox: [number, number, number, number] | null = null;
+    if (!sel.level.startsWith("h")) bbox = (await loadSearch(SEARCH_URL))?.find((e) => e.id === sel.id)?.bbox ?? null;
+    const props = await map.lookup(sel.level, sel.id, bbox);
+    const cur = store.get().selected;
+    if (!props || !pendingProps || cur?.id !== sel.id || cur.level !== sel.level) return;
+    lastProps = { level: sel.level, id: sel.id, props };
+    pendingProps = false;
+    emitSelect(store.get());
+  }
+
   map.map.on("idle", () => {
     if (!pendingProps) return;
     const props = map.selectedProperties();
     if (props) {
       pendingProps = false;
       emitSelect(store.get());
-    }
+    } else void lookupPending();
   });
 
   let lastHash = location.hash;
@@ -157,7 +161,8 @@ async function boot(root: HTMLElement) {
       lastHash = location.hash;
       return;
     }
-    store.set(known(parseHash(location.hash, layers), adminIds));
+    store.set(parseHash(location.hash, layers));
+    void dropUnknownSelection(store, () => loadSearch(SEARCH_URL));
   });
 
   render(initial);
@@ -182,7 +187,8 @@ async function boot(root: HTMLElement) {
     },
     sheet,
   };
-  mountPanel(app);
+  mountPanel(app, () => loadSearch(SEARCH_URL));
+  void dropUnknownSelection(store, () => loadSearch(SEARCH_URL));
 
   await map.ready;
   root.removeAttribute("aria-busy");
