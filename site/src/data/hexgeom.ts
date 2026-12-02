@@ -1,4 +1,4 @@
-import { laeaToLonLat } from "../geo/laea";
+import { laeaToLonLat, lonLatToLaea } from "../geo/laea";
 
 /**
  * Hexagon polygons from axial (q, r), matching pipeline/nederhex/hexgrid.py:
@@ -30,6 +30,47 @@ export function hexCentre(id: string): [number, number] | null {
   const q = Number(m[2]);
   const r = Number(m[3]);
   return laeaToLonLat(1.5 * s * q, SQRT3 * s * (r + q / 2));
+}
+
+/**
+ * Indices of the hexes of a level (ids as Int16 (q, r) pairs) whose polygon
+ * may touch a [west, south, east, north] lon/lat box: the box is projected to
+ * EPSG:3035 (corners and edge midpoints), widened by one circumradius, and
+ * each hex centre is tested there. Cheap (no per-hex projection), and errs
+ * on the side of including a hex.
+ */
+export function hexesInBox(level: string, ids: Int16Array, box: [number, number, number, number]): number[] {
+  const [w, s, e, n] = box;
+  const mx = (w + e) / 2;
+  const my = (s + n) / 2;
+  const pts = [
+    [w, s], [e, s], [w, n], [e, n],
+    [mx, s], [mx, n], [w, my], [e, my],
+  ].map(([lon, lat]) => lonLatToLaea(lon, lat));
+  const size = hexSize(level);
+  const pad = size * 1.05;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  x0 -= pad;
+  y0 -= pad;
+  x1 += pad;
+  y1 += pad;
+  const out: number[] = [];
+  const kx = 1.5 * size;
+  const ky = SQRT3 * size;
+  for (let i = 0, k = ids.length >> 1; i < k; i++) {
+    const q = ids[2 * i];
+    const cx = kx * q;
+    if (cx < x0 || cx > x1) continue;
+    const cy = ky * (ids[2 * i + 1] + q / 2);
+    if (cy >= y0 && cy <= y1) out.push(i);
+  }
+  return out;
 }
 
 /** Number of doubles per hex in a ring buffer: 7 vertices (closed) x 2. */

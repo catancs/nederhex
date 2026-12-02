@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../test-fixtures/v2/hex-polygons.json";
-import { buildHexCollection, hexCentre, hexPolygon } from "./hexgeom";
+import { buildHexCollection, hexCentre, hexesInBox, hexPolygon } from "./hexgeom";
 
 const parse = (id: string) => {
   const [level, q, r] = id.split("_");
@@ -57,5 +57,42 @@ describe("hexgeom", () => {
       expect(c[1], id).toBeCloseTo(lat, 5);
     }
     expect(hexCentre("gm_1_2")).toBeNull();
+  });
+});
+
+describe("hexesInBox", () => {
+  // a block of h1 hexes around Utrecht, from the centre's axial position
+  const s = Math.sqrt((2 * 1e6) / (3 * Math.sqrt(3)));
+  const ids: number[] = [];
+  const q0 = Math.round(3_988_000 / (1.5 * s));
+  const r0 = Math.round(3_250_000 / (Math.sqrt(3) * s) - q0 / 2);
+  for (let dq = -60; dq <= 60; dq++) for (let dr = -60; dr <= 60; dr++) ids.push(q0 + dq, r0 + dr);
+  const arr = Int16Array.from(ids);
+
+  it("includes every hex with a vertex in the box and leaves far hexes out", () => {
+    const n = arr.length >> 1;
+    const ring0 = hexPolygon("h1", arr[0], arr[1]);
+    const ringN = hexPolygon("h1", arr[2 * (n - 1)], arr[2 * (n - 1) + 1]);
+    // a box in the middle of the block
+    const lons = [...ring0, ...ringN].map((p) => p[0]);
+    const lats = [...ring0, ...ringN].map((p) => p[1]);
+    const midLon = (Math.min(...lons) + Math.max(...lons)) / 2;
+    const midLat = (Math.min(...lats) + Math.max(...lats)) / 2;
+    const box: [number, number, number, number] = [midLon - 0.05, midLat - 0.03, midLon + 0.05, midLat + 0.03];
+    const got = new Set(hexesInBox("h1", arr, box));
+    expect(got.size).toBeGreaterThan(50);
+    expect(got.size).toBeLessThan(n / 4);
+    let touching = 0;
+    for (let i = 0; i < n; i++) {
+      const ring = hexPolygon("h1", arr[2 * i], arr[2 * i + 1]);
+      const inside = ring.some(([lon, lat]) => lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3]);
+      if (inside) {
+        touching++;
+        expect(got.has(i), `hex ${i}`).toBe(true);
+      }
+      const far = ring.every(([lon, lat]) => lon < box[0] - 0.03 || lon > box[2] + 0.03 || lat < box[1] - 0.02 || lat > box[3] + 0.02);
+      if (far) expect(got.has(i), `far hex ${i}`).toBe(false);
+    }
+    expect(touching).toBeGreaterThan(50);
   });
 });

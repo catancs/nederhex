@@ -36,3 +36,17 @@ export function laeaToLonLat(x: number, y: number): [number, number] {
     ((761 * e6) / 45360) * Math.sin(6 * beta);
   return [(lon * 180) / Math.PI, (lat * 180) / Math.PI];
 }
+
+/**
+ * [lon, lat] in degrees to EPSG:3035 easting/northing (metres), the forward
+ * of `laeaToLonLat` (EPSG Guidance Note 7-2, 1.3.11). Used to find the hexes
+ * inside the map view without projecting every hex centre.
+ */
+export function lonLatToLaea(lonDeg: number, latDeg: number): [number, number] {
+  const lam = (lonDeg * Math.PI) / 180 - LON0;
+  const beta = Math.asin(qOf((latDeg * Math.PI) / 180) / QP);
+  const b = RQ * Math.sqrt(2 / (1 + Math.sin(BETA0) * Math.sin(beta) + Math.cos(BETA0) * Math.cos(beta) * Math.cos(lam)));
+  const x = FE + b * D * Math.cos(beta) * Math.sin(lam);
+  const y = FN + (b / D) * (Math.cos(BETA0) * Math.sin(beta) - Math.sin(BETA0) * Math.cos(beta) * Math.cos(lam));
+  return [x, y];
+}
