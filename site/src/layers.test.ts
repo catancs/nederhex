@@ -95,7 +95,7 @@ describe("contract shapes in the fixture", () => {
 });
 
 import { Color, createPropertyExpression, latest } from "@maplibre/maplibre-gl-style-spec";
-import { classIndex, edgeColour, fillColour, nodataOpacity, rangeOpacity, sparseColour, SPARSE_COLOUR, TRANSPARENT } from "./layers";
+import { classIndex, edgeColour, fillColour, fillColourAll, nodataOpacity, rangeOpacity, sparseColour, SPARSE_COLOUR, TRANSPARENT } from "./layers";
 
 type Spec = Parameters<typeof createPropertyExpression>[1];
 const paint = (kind: "fill" | "line", prop: string) => (latest as unknown as Record<string, Record<string, Spec>>)[`paint_${kind}`][prop];
@@ -124,6 +124,30 @@ describe("feature-state paint", () => {
     // fixed classes (step expression) and the flat fallback compile too
     same(evalAt(compile(fillColour(byId("elev_med"), "h1", {}), "fill", "fill-color"), { v: 3, k: 0 }), colourFor(scaleFor(byId("elev_med"), "h1", {}), 3));
     same(evalAt(compile(fillColour(byId("pop"), "h1", stats), "fill", "fill-color"), { v: 3, k: 0 }), colourFor(scaleFor(byId("pop"), "h1", stats), 3));
+  });
+
+  it("one fill-color for every layer of a level: the branch picked by feature state l is that layer's own scale", () => {
+    const ids = ["density", "elev_med", "pop"];
+    const branches = ids.map((id, i) => ({ layer: byId(id), index: 10 + i, tol: i === 1 ? 0.05 : 0 }));
+    const all = fillColourAll(branches, "h1", stats) as unknown as unknown[];
+    // each branch is exactly the single-layer expression: same colours on the same GPU path
+    const match = all[2] as unknown[];
+    expect(match[0]).toBe("match");
+    branches.forEach((b, i) => {
+      expect(match[2 + 2 * i]).toBe(b.index);
+      expect(match[3 + 2 * i]).toEqual(fillExpression(b.layer, "h1", stats, b.tol));
+    });
+    const e = compile(all, "fill", "fill-color");
+    expect(e.kind).toBe("source");
+    for (const [i, id] of ids.entries()) {
+      const scale = scaleFor(byId(id), "h1", stats);
+      for (const v of [3, 10, 300, 2500]) same(evalAt(e, { v, k: 0, l: 10 + i }), colourFor(scale, v, i === 1 ? 0.05 : 0));
+    }
+    same(evalAt(e, { v: 300, k: 1, l: 10 }), TRANSPARENT);
+    same(evalAt(e, { v: 300, k: 0, l: 99 }), TRANSPARENT); // a layer without a branch draws nothing
+    same(evalAt(e, { v: 300, k: 0 }), TRANSPARENT);
+    same(evalAt(e, {}), TRANSPARENT);
+    same(evalAt(compile(fillColourAll([], "h1", stats), "fill", "fill-color"), { v: 3, k: 0, l: 0 }), TRANSPARENT);
   });
 
   it("sparse colour, hatch opacity and hex edges follow the kind", () => {

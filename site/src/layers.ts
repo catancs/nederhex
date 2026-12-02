@@ -150,6 +150,34 @@ export function fillColour(layer: Layer, level: LevelId | string, stats: Stats, 
   return ["case", ["==", K, 0], fillExpression(layer, level, stats, tol), TRANSPARENT];
 }
 
+/** Feature state `l`: index (in the layer list) of the layer whose value `v` holds; -1 when unset. */
+const L: ExpressionSpecification = ["to-number", ["coalesce", ["feature-state", "l"], -1]];
+
+/** One layer's branch of a level's `fill-color` (see `fillColourAll`). */
+export interface FillBranch {
+  layer: Layer;
+  /** The layer's position in the layer list, written as feature state `l`. */
+  index: number;
+  /** Half the value file's step at the level (see `classIndex`). */
+  tol: number;
+}
+
+/**
+ * `fill-color` of a level's value fill for every layer at once: the branch
+ * picked per place by feature state `l` is exactly `fillExpression` of that
+ * layer. Changing a data-driven paint property makes MapLibre re-lay out
+ * every tile of the source (about 300 ms for h1 on a phone, plus re-applying
+ * all 36k states to each tile); with one expression per level a layer switch
+ * only writes feature state. The expression changes only when a layer's
+ * statistics arrive (all of them come in one file at idle, after the first screen).
+ */
+export function fillColourAll(branches: FillBranch[], level: LevelId | string, stats: Stats): ExpressionSpecification {
+  if (!branches.length) return ["literal", TRANSPARENT] as unknown as ExpressionSpecification;
+  const parts: unknown[] = [];
+  for (const b of branches) parts.push(b.index, fillExpression(b.layer, level, stats, b.tol));
+  return ["case", ["==", K, 0], ["match", L, ...parts, TRANSPARENT], TRANSPARENT] as unknown as ExpressionSpecification;
+}
+
 /** `fill-color` of the "very few residents" layer. */
 export const sparseColour: ExpressionSpecification = ["case", ["==", K, 2], SPARSE_COLOUR, TRANSPARENT];
 
