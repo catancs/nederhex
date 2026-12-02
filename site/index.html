@@ -1,19 +1,36 @@
 <!doctype html>
-<html lang="nl">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Nederhex</title>
-    <meta name="description" content="Nederland in zeshoeken van gelijke oppervlakte: bevolking, inkomen, wonen, hoogte en meer, van heel het land tot op de buurt. The Netherlands in equal-area hexagons, from the whole country down to the neighbourhood." />
+    <meta name="description" content="The Netherlands in equal-area hexagons: population, income, housing, elevation and more, from the whole country down to the neighbourhood. Every value from official open data." />
     <meta name="theme-color" content="#f6f7f4" />
-    <meta property="og:title" content="Nederhex" />
-    <meta property="og:description" content="Nederland in zeshoeken van gelijke oppervlakte. The Netherlands in equal-area hexagons." />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Nederhex" />
+    <meta property="og:title" content="Nederhex: the Netherlands in equal-area hexagons" />
+    <meta property="og:description" content="Population, income, housing, elevation and more, from the whole country down to the neighbourhood. Every value from official open data." />
+    <meta property="og:locale" content="en_GB" />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:image" content="%SITE_URL%/og-en.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Population density of the Netherlands in hexagons of 81 km²" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Nederhex: the Netherlands in equal-area hexagons" />
+    <meta name="twitter:description" content="Population, income, housing, elevation and more, from the whole country down to the neighbourhood. Every value from official open data." />
+    <meta name="twitter:image" content="%SITE_URL%/og-en.png" />
+    <link rel="alternate" hreflang="en" href="%SITE_URL%/" />
+    <link rel="alternate" hreflang="nl" href="%SITE_URL%/nl/" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/data/layers.json" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/data/stats.json" as="fetch" crossorigin="anonymous" />
+    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- the web font loads without blocking first paint; the fallback stack shows until then -->
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" /></noscript>
   </head>
   <body>
     <div id="app" aria-busy="true"></div>

@@ -1,11 +1,58 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 // `pnpm dev:fixture` serves the synthetic dev fixture (site/fixture/public,
 // written by `pnpm fixture`) instead of the real outputs in site/public/data.
 const fixture = process.env.NEDERHEX_FIXTURE === "1";
 
+// Link previews need absolute og:image URLs. Netlify sets URL to the site's
+// main address at build time; elsewhere set SITE_URL, or the paths stay relative.
+const siteUrl = (process.env.SITE_URL ?? process.env.URL ?? "").replace(/\/$/, "");
+
+/** English meta (index.html) -> Dutch meta for /nl/ (link previews ignore the #hash). */
+const NL_META: [string, string][] = [
+  ['<html lang="en">', '<html lang="nl">'],
+  [
+    "The Netherlands in equal-area hexagons: population, income, housing, elevation and more, from the whole country down to the neighbourhood. Every value from official open data.",
+    "Nederland in zeshoeken van gelijke oppervlakte: bevolking, inkomen, wonen, hoogte en meer, van heel het land tot op de buurt. Elk getal uit officiële open data.",
+  ],
+  ["Nederhex: the Netherlands in equal-area hexagons", "Nederhex: Nederland in zeshoeken van gelijke oppervlakte"],
+  [
+    "Population, income, housing, elevation and more, from the whole country down to the neighbourhood. Every value from official open data.",
+    "Bevolking, inkomen, wonen, hoogte en meer, van heel het land tot op de buurt. Elk getal uit officiële open data.",
+  ],
+  ['content="en_GB"', 'content="nl_NL"'],
+  ["Population density of the Netherlands in hexagons of 81 km²", "Bevolkingsdichtheid van Nederland in zeshoeken van 81 km²"],
+  ["/og-en.png", "/og-nl.png"],
+  [`<meta property="og:url" content="${siteUrl}/" />`, `<meta property="og:url" content="${siteUrl}/nl/" />`],
+  ["<title>Nederhex</title>", '<title>Nederhex</title>\n    <meta name="nederhex-lang" content="nl" />'],
+];
+
+function localisedPages(): Plugin {
+  let outDir = "dist";
+  return {
+    name: "nederhex-pages",
+    configResolved(c) {
+      outDir = resolve(c.root, c.build.outDir);
+    },
+    transformIndexHtml: (html) => html.replaceAll("%SITE_URL%", siteUrl),
+    closeBundle() {
+      let html = readFileSync(resolve(outDir, "index.html"), "utf8");
+      for (const [en, nl] of NL_META) {
+        if (!html.includes(en)) throw new Error(`nederhex-pages: "${en.slice(0, 40)}" not in index.html`);
+        html = html.replaceAll(en, nl);
+      }
+      mkdirSync(resolve(outDir, "nl"), { recursive: true });
+      writeFileSync(resolve(outDir, "nl", "index.html"), html);
+    },
+  };
+}
+
 export default defineConfig({
   publicDir: fixture ? "fixture/public" : "public",
+  plugins: [localisedPages()],
   build: { target: "es2022", chunkSizeWarningLimit: 1200 },
   test: { environment: "node", include: ["src/**/*.test.ts"] },
 });
