@@ -817,3 +817,6 @@ button, select { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* iOS Safari zooms into focused text fields under 16px; the share fallback is focused on every tap. */
+@media (pointer: coarse) { .share-field { font-size: 16px; } }
