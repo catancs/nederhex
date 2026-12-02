@@ -107,7 +107,7 @@
   "about.src_retrieved": "Opgehaald",
   "about.sources_missing": "De bronnenlijst kon niet worden geladen.",
   "about.attr_h": "Naamsvermelding",
-  "about.attr_text": "Gegevens: CBS; CBS en Kadaster (grenzen); AHN; Leefbaarometer (ministerie van BZK). Achtergrondkaart: OpenFreeMap, gegevens van OpenStreetMap-bijdragers.",
+  "about.attr_text": "Gegevens: CBS; CBS en Kadaster (grenzen); AHN; Leefbaarometer (ministerie van BZK). Achtergrondkaart: OpenFreeMap, © OpenMapTiles, gegevens © OpenStreetMap-bijdragers.",
   "about.credits_h": "Met dank aan",
   "about.credits_text": "Het idee komt van {hexpana} (Spanje) en {usaciv} van Andrej Karpathy. Ontwerp en code van Nederhex zijn eigen werk.",
   "about.repo": "Broncode",

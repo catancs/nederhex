@@ -44,7 +44,7 @@ and reference year.
 | Leefbaarometer liveability score | 100 m grid | gemeente, wijk, buurt scores | Leefbaarometer (BZK) | 2024 |
 
 Boundaries for every level are the 2025 CBS edition (CBS Gebiedsindelingen,
-via PDOK). The basemap is OpenFreeMap Positron with OpenStreetMap data.
+via PDOK). The basemap is OpenFreeMap Positron (OpenMapTiles) with OpenStreetMap data.
 
 Source tables and files:
 
@@ -164,7 +164,8 @@ reuse the outputs:
 - Leefbaarometer 2024: Ministerie van Binnenlandse Zaken en
   Koninkrijksrelaties: CC0 1.0, credit "Leefbaarometer (BZK)".
 - BAG woonplaatsen: Kadaster, via PDOK: CC0 1.0.
-- Basemap: © OpenStreetMap contributors (ODbL), tiles and style by OpenFreeMap.
+- Basemap: © OpenStreetMap contributors (ODbL), © OpenMapTiles, tiles and style
+  hosted by OpenFreeMap.
 
 ## Credits
 

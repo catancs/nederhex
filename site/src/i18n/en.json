@@ -107,7 +107,7 @@
   "about.src_retrieved": "Retrieved",
   "about.sources_missing": "The source list could not be loaded.",
   "about.attr_h": "Attribution",
-  "about.attr_text": "Data: CBS; CBS and Kadaster (boundaries); AHN; Leefbaarometer (Ministry of the Interior, BZK). Basemap: OpenFreeMap, data by OpenStreetMap contributors.",
+  "about.attr_text": "Data: CBS; CBS and Kadaster (boundaries); AHN; Leefbaarometer (Ministry of the Interior, BZK). Basemap: OpenFreeMap, © OpenMapTiles, data © OpenStreetMap contributors.",
   "about.credits_h": "Credits",
   "about.credits_text": "The idea comes from {hexpana} (Spain) and Andrej Karpathy's {usaciv}. The design and code of Nederhex are our own.",
   "about.repo": "Source code",

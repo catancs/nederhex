@@ -69,8 +69,8 @@
       "en": "Source: Kadaster"
     },
     "osm": {
-      "nl": "© OpenStreetMap-bijdragers, OpenFreeMap",
-      "en": "© OpenStreetMap contributors, OpenFreeMap"
+      "nl": "© OpenStreetMap-bijdragers, © OpenMapTiles, OpenFreeMap",
+      "en": "© OpenStreetMap contributors, © OpenMapTiles, OpenFreeMap"
     }
   },
   "layers": [
