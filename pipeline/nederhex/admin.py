@@ -19,6 +19,8 @@ Sources (all CBS, CC BY 4.0):
   pre-1945 split), summed over cells whose centroid falls in each buurt.
   Suppressed cell values (0 to 4) are calibrated to the 2025 v1 500 m
   parent (see `impute_pre1945`).
+- Gebieden in Nederland 2025 `86059NED` (ODataFeed v3): the province of each
+  gemeente (topic group "Provincies"), for names.json.
 """
 
 import json
@@ -46,6 +48,7 @@ GRID500_NAME = "cbs_vk500_2025_v1.gpkg"
 KWB_2025 = "86165NED"
 KWB_2023 = "85618NED"
 NABIJ = {2025: "86270NED", 2024: "86134NED"}
+GEBIEDEN_2025 = "86059NED"
 INCOME_YEAR = 2023
 
 KWB_2025_COLS = [
@@ -316,12 +319,58 @@ def _feed_pages(table: str, bases: list[str]) -> list[dict]:
     return [json.loads(p.read_text(encoding="utf-8")) for p in _fetch_feed(table, bases)]
 
 
+def province_columns(props: list[dict]) -> tuple[str, str]:
+    """(code key, name key) of the "Provincies" topic group in a DataProperties list."""
+    group = next(p["ID"] for p in props if p.get("Type") == "TopicGroup" and p.get("Title") == "Provincies")
+    keys = {p.get("Title"): p["Key"] for p in props if p.get("ParentID") == group and p.get("Type") == "Topic"}
+    return keys["Code"], keys["Naam"]
+
+
+def provinces_from_feed(pages: list[dict], code_key: str, name_key: str) -> dict[str, tuple[str, str]]:
+    """Gemeente code -> (province code, Dutch province name) from TypedDataSet pages."""
+    out = {}
+    for page in pages:
+        for row in page["value"]:
+            gm = (row.get("RegioS") or "").strip()
+            code = (row.get(code_key) or "").strip()
+            name = (row.get(name_key) or "").strip()
+            if gm.startswith("GM") and code.startswith("PV") and name:
+                out[gm] = (code, name)
+    return out
+
+
+def fetch_provinces() -> tuple[list[Path], str, str]:
+    """Download the gemeente to provincie columns of Gebieden in Nederland 2025.
+    Returns the TypedDataSet pages and the (code, name) keys."""
+    table = GEBIEDEN_2025
+    dest = config.RAW / f"cbs_{table}_DataProperties.json"
+    download.download(f"{ODATA_API}/{table}/DataProperties?$format=json", dest, f"cbs_{table}")
+    code_key, name_key = province_columns(json.loads(dest.read_text(encoding="utf-8"))["value"])
+    url = f"{ODATA_FEED}/{table}/TypedDataSet?$format=json&$select=RegioS,{code_key},{name_key}"
+    paths = []
+    n = 0
+    while url:
+        dest = config.RAW / f"cbs_{table}_p{n}.json"
+        download.download(url, dest, f"cbs_{table}")
+        paths.append(dest)
+        url = json.loads(dest.read_text(encoding="utf-8")).get("odata.nextLink")
+        n += 1
+    return paths, code_key, name_key
+
+
+def province_map() -> dict[str, tuple[str, str]]:
+    """Gemeente code -> (province code, name), 2025 boundaries (fetched if missing)."""
+    paths, code_key, name_key = fetch_provinces()
+    return provinces_from_feed([json.loads(p.read_text(encoding="utf-8")) for p in paths], code_key, name_key)
+
+
 def fetch() -> None:
     download.download(GPKG_URL, config.RAW / GPKG_NAME, "cbs_gebiedsindelingen_2025")
     download.download(INCOME_URL, config.RAW / INCOME_NAME, "cbs_tijdreeks_inkomen")
     _fetch_feed(KWB_2025, [c for c in KWB_2025_COLS])
     _fetch_feed(KWB_2023, KWB_2023_COLS)
     _fetch_feed(NABIJ[2025], [TRAIN_COL])
+    fetch_provinces()
     gridstats.fetch()  # _pre1945 reads the 2025 v1 100 m and 500 m grids
 
 

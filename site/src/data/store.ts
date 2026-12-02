@@ -41,7 +41,9 @@ export interface Index {
 }
 /**
  * names.json, kept loose: the exporter may choose a more compact shape (documented in index.json).
- * Admin rows [name, gm_index, wk_index, bu_index] with the own-level slot null; hex rows [gm_index, wk_index, bu_index].
+ * Admin rows [name, gm_index, wk_index, bu_index] with the own-level slot null; gm rows add a fifth
+ * element, prov_index into `prov` (null if unmapped); hex rows [gm_index, wk_index, bu_index];
+ * `prov` rows [code, name_nl, name_en], e.g. ["PV26", "Utrecht", "Utrecht"].
  */
 export type Names = Record<string, (string | number | null)[][]>;
 /** Hex levels: Int16 (q, r) pairs; admin levels: CBS codes. Index = position. */
