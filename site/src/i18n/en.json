@@ -113,5 +113,6 @@
   "rel.pop": "Residents",
   "rel.density": "Density",
   "rel.income": "Household income",
-  "rel.elev_med": "Median elevation"
+  "rel.elev_med": "Median elevation",
+  "about.cav_mean": "Average income is a mean and can be pulled up by a few very rich households. In Laren (NH.) the mean standardised household income in 2023 was 148 thousand euro, while the median was 43 thousand euro (CBS income time series)."
 }

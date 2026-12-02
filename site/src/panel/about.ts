@@ -137,6 +137,7 @@ export function createAbout(opts: {
         "ul",
         { class: "about-caveats" },
         li("about.cav_income"),
+        li("about.cav_mean"),
         li("about.cav_ineq"),
         li("about.cav_elev"),
         li("about.cav_lbm"),

@@ -113,5 +113,6 @@
   "rel.pop": "Inwoners",
   "rel.density": "Dichtheid",
   "rel.income": "Huishoudinkomen",
-  "rel.elev_med": "Mediane hoogte"
+  "rel.elev_med": "Mediane hoogte",
+  "about.cav_mean": "Gemiddeld inkomen is een gemiddelde en kan door een paar zeer rijke huishoudens omhoog worden getrokken. In Laren (NH.) was het gemiddelde gestandaardiseerde huishoudinkomen in 2023 148 duizend euro, terwijl de mediaan 43 duizend euro was (CBS-tijdreeks inkomen)."
 }
