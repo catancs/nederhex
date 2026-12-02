@@ -161,8 +161,16 @@ site at it. Older hash directories are removed. Inside the hash directory,
 Files under a hash directory never change, so they are cached for a year;
 `current.json` is cached for 60 s (`netlify.toml`). The `.bin` files are
 served as `application/x-binary`, which Netlify brotli-compresses
-(`application/octet-stream` would go out uncompressed). After a deploy, warm the
-CDN edge with `node scripts/warm-cdn.mjs --base <site url>`.
+(`application/octet-stream` would go out uncompressed).
+
+Warming the CDN edge with `scripts/warm-cdn.mjs` is optional and not part of a
+deploy. It helps little, since Netlify's edge has many independent cache nodes
+and the script only reaches the nearest one. If you do run it, keep it gentle:
+`node scripts/warm-cdn.mjs --base <site url>` warms only the first-visit subset
+(about 170 files) at concurrency 4. `--base` has no default, `--all` warms
+every file, and the run aborts after 10 failures in a row. On 2026-12-02 a run
+over all 6,335 files at concurrency 16 got this machine's IP blocked from
+`*.netlify.app`, production included, for about 25 minutes.
 
 ## Run the site
 
