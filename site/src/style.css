@@ -417,7 +417,7 @@ button, select { font: inherit; color: inherit; }
 .card-meta, .card-standing { margin: 0; font-size: 13px; color: var(--ink-2); }
 .card-standing { color: var(--ink); }
 .card-rank { display: grid; gap: 1px; }
-.card-rank p { margin: 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.card-rank p { margin: 0; font-size: 14px; color: var(--ink-2); }
 .card-rank p:first-child { font-weight: 600; color: var(--ink); }
 .card-reason { margin: 0; font-size: 14px; line-height: 1.4; }
 .card-loading { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
