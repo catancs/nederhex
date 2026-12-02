@@ -8,7 +8,7 @@ import { placeProps, type Props } from "./place";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
 import { hexesInBox } from "./data/hexgeom";
-import { prefetchPlan } from "./prefetchPlan";
+import { prefetchPlan, type PrefetchItem } from "./prefetchPlan";
 import { createRetry } from "./retry";
 import { createWriteQueue } from "./writeQueue";
 import type { FeatureStateValue } from "./data/store";
@@ -510,9 +510,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
    * Bring each drawn level's feature state to the active layer: at once where
    * the data is loaded, in the foreground for levels on screen or near, and
    * never leaving another layer's colours on screen. Returns the loads of the
-   * levels on screen.
+   * levels on screen. `auto` (idle-time work, not a user action or the retry
+   * timer) leaves files that failed alone until their retry is due.
    */
-  function sync(): Promise<unknown>[] {
+  function sync(auto = false): Promise<unknown>[] {
     const shown: Promise<unknown>[] = [];
     if (!loaded) return shown;
     const layer = layerOf(current);
@@ -529,6 +530,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       }
       // dim only when the new values must still load (with them in memory the apply below is immediate)
       if (onScreen(l, z) && filled[l] && !valuesIn(l, layer)) dim(l, true);
+      if (auto && retry.count(`${l}/${layer.id}`) > 0) continue;
       if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) {
         const p = showLayerAt(l, layer);
         if (onScreen(l, z)) shown.push(p);
@@ -556,7 +558,9 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         isHex,
         hexMode: modeOf(current) === "hexes",
     });
-    store.prefetch([plan.levels, plan.layers]);
+    // a file that failed is retried by its own timer (see `retry`), not by the prefetch
+    const ok = (item: PrefetchItem) => item.kind !== "values" || retry.count(`${item.level}/${item.layer}`) === 0;
+    store.prefetch([plan.levels.filter(ok), plan.layers.filter(ok)]);
   }
 
   function styleLayer(v: View) {
@@ -708,7 +712,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     sync();
     prefetch();
   });
-  map.on("zoom", sync);
+  map.on("zoom", () => sync());
   // places coming into view while a level is still being written get their state before the frame
   map.on("move", flushVisible);
   map.on("sourcedata", (e) => {
@@ -721,7 +725,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     warmQueued = true;
     const run = () => {
       warmQueued = false;
-      sync();
+      sync(true);
       const layer = layerOf(current);
       for (const l of drawnLevels(current)) if (applied[l] !== layer.id && store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
     };
