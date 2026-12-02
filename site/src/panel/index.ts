@@ -135,6 +135,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
           lang,
           fallbackName: byId.get(sel.id)?.name,
           unavailable: sel.unavailable,
+          failed: sel.failed,
           tol: app.tol(sel.level, layer.id),
         }),
       );

@@ -4,8 +4,11 @@ import type { Store } from "./state";
 import type { Slots } from "./ui/shell";
 import type { Layer, LayersFile, LevelId, Stats } from "./types";
 
-/** `unavailable`: the figures could not be read after bounded retries (card asks to zoom in). */
-export type Selection = { level: LevelId; id: string; props: Props | null; unavailable?: boolean } | null;
+/**
+ * `unavailable`: the figures could not be read after bounded retries (card asks to zoom in).
+ * `failed`: with `unavailable`, the place's details (names.json) could not be loaded (card says so).
+ */
+export type Selection = { level: LevelId; id: string; props: Props | null; unavailable?: boolean; failed?: boolean } | null;
 
 /**
  * Everything the panel (Task 11) needs, handed to `mountPanel(app)` once the

@@ -52,6 +52,8 @@ export interface CardInput {
   fallbackName?: string;
   /** True when the place's figures could not be read (gave up after retries). */
   unavailable?: boolean;
+  /** With `unavailable`: the details failed to load (a network fault), so the card does not ask to zoom in. */
+  failed?: boolean;
   /** Class tolerance (half the value file's step), see layers.classIndex. */
   tol?: number;
 }
@@ -60,6 +62,8 @@ export interface CardModel {
   loading: boolean;
   /** Figures could not be loaded; the card asks to zoom in instead of spinning. */
   unavailable: boolean;
+  /** With `unavailable`: the details could not be loaded; the card says so instead of asking to zoom in. */
+  failed: boolean;
   title: string;
   kind: string;
   parents: string;
@@ -93,6 +97,7 @@ export function cardModel(inp: CardInput): CardModel {
   const base: CardModel = {
     loading: props === null && !inp.unavailable,
     unavailable: props === null && !!inp.unavailable,
+    failed: props === null && !!inp.unavailable && !!inp.failed,
     title: inp.fallbackName ?? (isHex ? kind : inp.id),
     // a hex title already says "Hexagon of 1 km²"; the line above gives the place
     kind: isHex ? "" : kind,
@@ -186,7 +191,7 @@ export function createCard(onClear: () => void) {
 
     const parts: Node[] = [head];
     if (m.unavailable) {
-      parts.push(h("p", { class: "card-reason" }, t("card.unavailable")));
+      parts.push(h("p", { class: "card-reason" }, t(m.failed ? "card.failed" : "card.unavailable")));
     } else if (m.loading) {
       parts.push(h("p", { class: "card-loading" }, h("span", { class: "card-pulse", "aria-hidden": "true" }), t("card.loading")));
     } else if (m.value !== null) {

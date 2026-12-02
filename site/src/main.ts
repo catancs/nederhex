@@ -161,14 +161,17 @@ async function boot(root: HTMLElement) {
   const TRIES = 3;
   /** names.json once a place has loaded it (it is only fetched for a selection or an area hover). */
   let names: Names | null = null;
+  /** Whether a place's ids, card values and sparse flags are all in memory (names aside). */
+  function figuresIn(level: string, id: string, layer: string): boolean {
+    const i = data.indexOf(level, id);
+    if (i < 0) return false;
+    if (placeLayers(index, level, layer).some((l) => data.valueAt(level, l, i) === undefined)) return false;
+    return !(index.levels[level]?.sparse && data.sparseAt(level, i) === undefined);
+  }
   /** A place's props when its ids, card values, sparse flags and names are all in memory, else null. */
   function placeNow(level: string, id: string, layer: string): Props | null {
-    if (!names) return null;
-    const i = data.indexOf(level, id);
-    if (i < 0) return null;
-    if (placeLayers(index, level, layer).some((l) => data.valueAt(level, l, i) === undefined)) return null;
-    if (index.levels[level]?.sparse && data.sparseAt(level, i) === undefined) return null;
-    return placeProps(data, contract, names, level, i, id);
+    if (!names || !figuresIn(level, id, layer)) return null;
+    return placeProps(data, contract, names, level, data.indexOf(level, id), id);
   }
   let selGen = 0;
   function emit(s: Selection) {
@@ -199,7 +202,11 @@ async function boot(root: HTMLElement) {
       loading: () => emit({ level, id: sel.id, props: null }),
     });
     if (!r) return;
-    if ("failed" in r) return emit({ level, id: sel.id, props: null, unavailable: true });
+    if ("failed" in r) {
+      // everything but names.json is in: a network fault, not a matter of zoom
+      const failed = figuresIn(sel.level, sel.id, layer);
+      return emit({ level, id: sel.id, props: null, unavailable: true, failed });
+    }
     const props = r.value;
     if (!props) {
       if (ADMIN_LEVELS.includes(level)) store.set({ selected: null }); // a stale area code
