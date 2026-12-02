@@ -2,6 +2,7 @@ import { sparseApplies } from "../layers";
 import type { Layer } from "../types";
 import { decodeBitset, decodeIds, decodeValues, type ValueType } from "./decode";
 import { assembleCollection, buildHexCollection, type HexCollection, HEX_KM2 } from "./hexgeom";
+import { hexTile, prepareHexLevel, type HexLevelGeom } from "./hextiles";
 
 /**
  * Client for the export v2 split data (plan Task 1 format): `data/current.json`
@@ -34,6 +35,8 @@ export interface Index {
   levels: Record<string, LevelIndex>;
   names: string;
   tiles: { url: string; minzoom: number; maxzoom: number; layers: Record<string, [number, number]> };
+  /** Per-layer statistics, a template with `{layer}` (export v2 follow-up); stats.json holds all layers. */
+  stats?: string;
 }
 /**
  * names.json, kept loose: the exporter may choose a more compact shape (documented in index.json).
@@ -94,6 +97,13 @@ export interface WorkerLike {
   terminate(): void;
 }
 
+export interface PrefetchOptions {
+  /** Hex levels whose polygons are prepared for tiling (default: every hex level in `levels`). */
+  geometry?: string[];
+  /** Levels that also get the layers after the first (default: every level in `levels`). */
+  others?: string[];
+}
+
 export interface StoreOptions {
   fetch?: typeof fetch;
   /** Worker factory; null forces the main-thread build. Default: the hexgeom module worker when `Worker` exists. */
@@ -117,11 +127,23 @@ export interface Store {
    * time, one file at a time. Replaces the previous prefetch's queue; returns
    * a cancel function. Never aborts a request a foreground caller shares.
    */
-  prefetch(levels: string[], layers: string[]): () => void;
+  prefetch(levels: string[], layers: string[], opts?: PrefetchOptions): () => void;
+  /** Gets a hex level ready for tiling (ids loaded, hexes projected in the worker). */
+  prepareHex(level: string): Promise<void>;
+  /** Mapbox Vector Tile bytes of a hex level's tile z/x/y (empty when no hex touches it). */
+  hexTile(level: string, z: number, x: number, y: number): Promise<ArrayBuffer>;
+  /** Step of a layer's value file at a level (quantisation), or 0 when unknown. */
+  step(level: string, layer: string): number;
+  /** Id of feature i (hex `{level}_{q}_{r}`, CBS code for areas) once `ids(level)` is loaded. */
+  idAt(level: string, index: number): string | undefined;
+  /** Called after each value file loads (also by prefetch); returns an unsubscribe function. */
+  onValues(fn: (level: string, layer: string) => void): () => void;
   /** Index of a feature id in its level (needs `ids(level)` loaded), or -1. */
   indexOf(level: string, id: string): number;
   /** Loaded value: number, null for no value, undefined when the file is not loaded. */
   valueAt(level: string, layer: string, index: number): number | null | undefined;
+  /** Sparse flag of a hex (bitset loaded), false for levels without one, undefined until loaded. */
+  sparseAt(level: string, index: number): boolean | undefined;
   /** Feature state with the sparse rule of `layer` at `level`; undefined until values (and the bitset where needed) are loaded. */
   stateAt(level: string, layer: Layer, index: number): FeatureStateValue | undefined;
   /** How hex polygons are built: "worker" or "main" (after a fallback, or without Worker). */
@@ -163,9 +185,11 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
   };
 
   let hashBase: string | null = null;
+  let index: Index | null = null;
   const loadedIds = new Map<string, LevelIds>();
   const lookups = new Map<string, Map<string | number, number>>();
   const loadedValues = new Map<string, Float64Array>();
+  const valueListeners = new Set<(level: string, layer: string) => void>();
   const loadedSparse = new Map<string, Uint8Array | null>();
 
   const get = async (url: string): Promise<Response> => {
@@ -180,6 +204,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       const base = `${root}${current.base.replace(/^\//, "")}`;
       const idx = (await (await get(`${base}index.json`)).json()) as Index;
       hashBase = base.endsWith("/") ? base : `${base}/`;
+      index = idx;
       return idx;
     });
 
@@ -213,6 +238,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       if (!f) throw new Error(`store: no layer ${layer} at ${level}`);
       const out = decodeValues(await (await get(url(f.file))).arrayBuffer(), f.offset, f.step, f.type ?? "u16");
       loadedValues.set(`${level}:${layer}`, out);
+      for (const fn of valueListeners) fn(level, layer);
       return out;
     });
 
@@ -235,7 +261,14 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
   let worker: WorkerLike | null = null;
   let mode: "worker" | "main" = "main";
   let seq = 0;
-  const pending = new Map<number, { level: string; ids: Int16Array; resolve: (c: HexCollection) => void }>();
+  /** In-flight worker requests: `done` takes the reply, `fallback` answers on the main thread. */
+  const pending = new Map<number, { done: (data: Record<string, unknown>) => void; fallback: () => void }>();
+  const mainGeoms = new Map<string, HexLevelGeom>();
+  const mainGeom = async (level: string): Promise<HexLevelGeom> => {
+    let g = mainGeoms.get(level);
+    if (!g) mainGeoms.set(level, (g = prepareHexLevel(level, (await ids(level)) as Int16Array)));
+    return g;
+  };
 
   const dropWorker = () => {
     const w = worker;
@@ -249,7 +282,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     }
     for (const [id, p] of pending) {
       pending.delete(id);
-      p.resolve(buildHexCollection(p.level, p.ids));
+      p.fallback();
     }
   };
 
@@ -264,40 +297,79 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       return null;
     }
     worker.onmessage = (e: MessageEvent) => {
-      const { id, coords, error } = e.data as { id: number; coords?: Float64Array; error?: string };
-      const p = pending.get(id);
+      const data = e.data as Record<string, unknown> & { id: number; error?: string };
+      const p = pending.get(data.id);
       if (!p) return;
-      pending.delete(id);
-      p.resolve(coords && !error ? assembleCollection(coords) : buildHexCollection(p.level, p.ids));
+      pending.delete(data.id);
+      if (data.error) p.fallback();
+      else p.done(data);
     };
     worker.onerror = () => dropWorker();
     return worker;
+  };
+
+  /** Sends a request to the worker, or answers on the main thread without one (or when it fails). */
+  const ask = <T>(msg: Record<string, unknown>, transfer: Transferable[], done: (d: Record<string, unknown>) => T, fallback: () => T | Promise<T>): Promise<T> => {
+    const w = ensureWorker();
+    if (!w) {
+      mode = "main";
+      return Promise.resolve(fallback());
+    }
+    mode = "worker";
+    return new Promise<T>((resolve, reject) => {
+      const id = ++seq;
+      const viaMain = () => {
+        Promise.resolve()
+          .then(fallback)
+          .then(resolve, reject);
+      };
+      pending.set(id, { done: (d) => resolve(done(d)), fallback: viaMain });
+      try {
+        w.postMessage({ ...msg, id }, transfer);
+      } catch {
+        dropWorker();
+      }
+    });
   };
 
   const hexCollection = (level: string): Promise<HexCollection> =>
     memo(`hex:${level}`, async () => {
       if (HEX_KM2[level] === undefined) throw new Error(`store: ${level} is not a hex level`);
       const qr = (await ids(level)) as Int16Array;
-      const w = ensureWorker();
-      if (!w) {
-        mode = "main";
-        return buildHexCollection(level, qr);
-      }
-      mode = "worker";
-      return new Promise<HexCollection>((resolve) => {
-        const id = ++seq;
-        pending.set(id, { level, ids: qr, resolve });
-        try {
-          w.postMessage({ id, level, ids: qr.slice() });
-        } catch {
-          dropWorker();
-        }
-      });
+      const copy = qr.slice();
+      return ask(
+        { level, ids: copy },
+        [],
+        (d) => assembleCollection(d.coords as Float64Array),
+        () => buildHexCollection(level, qr),
+      );
     });
+
+  /** Hexes of a level ready for tiling (in the worker, or on the main thread). */
+  const prepareHex = (level: string): Promise<void> =>
+    memo(`prep:${level}`, async () => {
+      if (HEX_KM2[level] === undefined) throw new Error(`store: ${level} is not a hex level`);
+      const qr = (await ids(level)) as Int16Array;
+      await ask(
+        { type: "prepare", level, ids: qr.slice() },
+        [],
+        () => undefined,
+        async () => {
+          await mainGeom(level);
+        },
+      );
+    });
+
+  const hexTileBytes = async (level: string, z: number, x: number, y: number): Promise<ArrayBuffer> => {
+    await prepareHex(level);
+    const onMain = async () => hexTile(await mainGeom(level), level, z, x, y).buffer as ArrayBuffer;
+    if (mode === "main" || !worker) return onMain();
+    return ask({ type: "tile", level, z, x, y }, [], (d) => d.tile as ArrayBuffer, onMain);
+  };
 
   // prefetch: one sequential idle-time queue, replaced by each call
   let cancelCurrent: (() => void) | null = null;
-  const prefetch = (levels: string[], layers: string[]): (() => void) => {
+  const prefetch = (levels: string[], layers: string[], popts: PrefetchOptions = {}): (() => void) => {
     cancelCurrent?.();
     let cancelled = false;
     let cancelIdle: (() => void) | null = null;
@@ -314,13 +386,16 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       const present = levels.filter((l) => idx.levels[l]);
       const [first, ...rest] = layers;
       for (const l of present) {
-        tasks.push(() => ids(l));
+        // admin id lists are only needed to resolve a selection, loaded then
+        if (HEX_KM2[l] !== undefined) tasks.push(() => ids(l));
         if (idx.levels[l].sparse) tasks.push(() => sparse(l));
         if (first !== undefined && idx.levels[l].layers[first]) tasks.push(() => values(l, first));
-        if (HEX_KM2[l] !== undefined) tasks.push(() => hexCollection(l));
+        const geometry = popts.geometry ?? levels;
+        if (HEX_KM2[l] !== undefined && geometry.includes(l)) tasks.push(() => prepareHex(l));
       }
+      const others = present.filter((l) => (popts.others ?? levels).includes(l));
       for (const layer of rest)
-        for (const l of present) if (idx.levels[l].layers[layer]) tasks.push(() => values(l, layer));
+        for (const l of others) if (idx.levels[l].layers[layer]) tasks.push(() => values(l, layer));
       return tasks;
     };
 
@@ -393,5 +468,19 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     valueAt,
     stateAt,
     geometryMode: () => mode,
+    onValues: (fn) => {
+      valueListeners.add(fn);
+      return () => valueListeners.delete(fn);
+    },
+    idAt: (level, i) => {
+      const list = loadedIds.get(level);
+      if (!list || i < 0) return undefined;
+      if (Array.isArray(list)) return list[i];
+      return 2 * i + 1 < list.length ? `${level}_${list[2 * i]}_${list[2 * i + 1]}` : undefined;
+    },
+    sparseAt: (level, i) => (loadedSparse.has(level) ? loadedSparse.get(level)?.[i] === 1 : undefined),
+    prepareHex,
+    hexTile: hexTileBytes,
+    step: (level, layer) => index?.levels[level]?.layers[layer]?.step ?? 0,
   };
 }

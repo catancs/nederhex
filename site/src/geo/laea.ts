@@ -1,4 +1,4 @@
-/** EPSG:3035 (ETRS89 LAEA Europe) inverse, shared by featureLookup and the hex geometry worker. */
+/** EPSG:3035 (ETRS89 LAEA Europe) inverse, used by the hex geometry (main thread and worker). */
 
 // GRS80; EPSG Guidance Note 7-2, 1.3.11.
 const A = 6378137;

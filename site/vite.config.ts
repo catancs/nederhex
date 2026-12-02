@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -30,14 +30,35 @@ const NL_META: [string, string][] = [
   ["<title>Nederhex</title>", '<title>Nederhex</title>\n    <meta name="nederhex-lang" content="nl" />'],
 ];
 
+/**
+ * Preloads for the first screen: data/current.json and, in the data version
+ * it names, the index, the layer contract and the default layer's stats, ids
+ * and values at the opening level. The HTML and the data deploy together, so
+ * these name the same version current.json points at; a missing file is left out.
+ */
+function dataPreloads(publicDir: string): string {
+  const cur = resolve(publicDir, "data/current.json");
+  if (!existsSync(cur)) return "";
+  const { base } = JSON.parse(readFileSync(cur, "utf8")) as { base: string };
+  const files = [
+    "data/current.json",
+    ...["index.json", "layers.json", "stats/density.json", "hex/h81.ids.bin", "hex/h81.sparse.bin", "values/h81/density.bin"].map(
+      (f) => `${base}${f}`,
+    ),
+  ].filter((f) => existsSync(resolve(publicDir, f)));
+  return files.map((f) => `<link rel="preload" href="/${f}" as="fetch" crossorigin="anonymous" />`).join("\n    ");
+}
+
 function localisedPages(): Plugin {
   let outDir = "dist";
+  let publicDir = "public";
   return {
     name: "nederhex-pages",
     configResolved(c) {
       outDir = resolve(c.root, c.build.outDir);
+      publicDir = c.publicDir;
     },
-    transformIndexHtml: (html) => html.replaceAll("%SITE_URL%", siteUrl),
+    transformIndexHtml: (html) => html.replaceAll("%SITE_URL%", siteUrl).replace("<!--nx-data-preload-->", dataPreloads(publicDir)),
     closeBundle() {
       let html = readFileSync(resolve(outDir, "index.html"), "utf8");
       for (const [en, nl] of NL_META) {

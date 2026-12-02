@@ -35,6 +35,55 @@
         }
       }
     },
+    "wk": {
+      "count": 2,
+      "ids": "admin/wk.ids.json",
+      "sparse": null,
+      "layers": {
+        "density": {
+          "file": "values/wk/density.bin",
+          "offset": 0,
+          "step": 1
+        }
+      }
+    },
+    "bu": {
+      "count": 3,
+      "ids": "admin/bu.ids.json",
+      "sparse": null,
+      "layers": {
+        "density": {
+          "file": "values/bu/density.bin",
+          "offset": 0,
+          "step": 1
+        },
+        "pop": {
+          "file": "values/bu/pop.bin",
+          "offset": 0,
+          "step": 1
+        },
+        "homes": {
+          "file": "values/bu/homes.bin",
+          "offset": 0,
+          "step": 1
+        },
+        "income": {
+          "file": "values/bu/income.bin",
+          "offset": 0,
+          "step": 0.1
+        },
+        "elev_med": {
+          "file": "values/bu/elev_med.bin",
+          "offset": -10,
+          "step": 0.1
+        },
+        "p_0_15": {
+          "file": "values/bu/p_0_15.bin",
+          "offset": 0,
+          "step": 0.1
+        }
+      }
+    },
     "gm": {
       "count": 3,
       "ids": "admin/gm.ids.json",
@@ -60,6 +109,7 @@
     }
   },
   "names": "names.json",
+  "stats": "stats/{layer}.json",
   "tiles": {
     "url": "tiles/{z}/{x}/{y}.pbf",
     "minzoom": 4,

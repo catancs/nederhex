@@ -93,3 +93,87 @@ describe("contract shapes in the fixture", () => {
     expect(s.base).toBe(SCORE[0]);
   });
 });
+
+import { Color, createPropertyExpression, latest } from "@maplibre/maplibre-gl-style-spec";
+import { classIndex, edgeColour, fillColour, nodataOpacity, rangeOpacity, sparseColour, SPARSE_COLOUR, TRANSPARENT } from "./layers";
+
+type Spec = Parameters<typeof createPropertyExpression>[1];
+const paint = (kind: "fill" | "line", prop: string) => (latest as unknown as Record<string, Record<string, Spec>>)[`paint_${kind}`][prop];
+
+/** Compiles an expression for a paint property like MapLibre does, failing the test on a parse error. */
+function compile(expr: unknown, kind: "fill" | "line", prop: string) {
+  const r = createPropertyExpression(expr as never, paint(kind, prop));
+  if (r.result !== "success") throw new Error(JSON.stringify(r.value));
+  return r.value;
+}
+const evalAt = (e: ReturnType<typeof compile>, state: Record<string, unknown>, zoom = 8) =>
+  e.evaluate({ zoom }, { type: 1, properties: {}, geometry: [] } as never, state as never);
+const same = (a: unknown, b: string) => expect(String(a)).toBe(String(Color.parse(b)));
+
+describe("feature-state paint", () => {
+  it("test_fill_expression_feature_state: colour from feature-state v where k == 0, transparent otherwise", () => {
+    const density = byId("density");
+    const e = compile(fillColour(density, "h1", stats), "fill", "fill-color");
+    // feature-state only: no zoom dependence, so MapLibre never interpolates it between integer zooms
+    expect(e.kind).toBe("source");
+    const scale = scaleFor(density, "h1", stats);
+    for (const v of [10, 300, 2500, 6000, 9000]) same(evalAt(e, { v, k: 0 }), colourFor(scale, v));
+    same(evalAt(e, { v: null, k: 1 }), TRANSPARENT);
+    same(evalAt(e, { v: null, k: 2 }), TRANSPARENT);
+    same(evalAt(e, {}), TRANSPARENT); // values not loaded yet: nothing drawn
+    // fixed classes (step expression) and the flat fallback compile too
+    same(evalAt(compile(fillColour(byId("elev_med"), "h1", {}), "fill", "fill-color"), { v: 3, k: 0 }), colourFor(scaleFor(byId("elev_med"), "h1", {}), 3));
+    same(evalAt(compile(fillColour(byId("pop"), "h1", stats), "fill", "fill-color"), { v: 3, k: 0 }), colourFor(scaleFor(byId("pop"), "h1", stats), 3));
+  });
+
+  it("sparse colour, hatch opacity and hex edges follow the kind", () => {
+    const sp = compile(sparseColour, "fill", "fill-color");
+    same(evalAt(sp, { v: null, k: 2 }), SPARSE_COLOUR);
+    same(evalAt(sp, { v: 5, k: 0 }), TRANSPARENT);
+    same(evalAt(sp, { v: null, k: 1 }), TRANSPARENT);
+    const hatch = compile(nodataOpacity, "fill", "fill-opacity");
+    expect(evalAt(hatch, { v: null, k: 1 })).toBe(0.9);
+    expect(evalAt(hatch, { v: null, k: 2 })).toBe(0);
+    expect(evalAt(hatch, { v: 4, k: 0 })).toBe(0);
+    expect(evalAt(hatch, {})).toBe(0);
+    const edge = compile(edgeColour, "line", "line-color");
+    same(evalAt(edge, { v: 4, k: 0 }), "#f7f8f6");
+    same(evalAt(edge, { v: null, k: 1 }), "#f7f8f6");
+    same(evalAt(edge, {}), TRANSPARENT);
+  });
+
+  it("range outline from feature-state (legend hover), with the class tolerance", () => {
+    const e = compile(rangeOpacity({ min: 10, max: 20 }, 0.05), "line", "line-opacity");
+    expect(evalAt(e, { v: 9.9, k: 0 })).toBe(0);
+    expect(evalAt(e, { v: 9.96, k: 0 })).toBe(1); // 10 minus float error
+    expect(evalAt(e, { v: 15, k: 0 })).toBe(1);
+    expect(evalAt(e, { v: 19.96, k: 0 })).toBe(0);
+    expect(evalAt(e, { v: null, k: 1 })).toBe(0);
+  });
+});
+
+describe("class tolerance (quantised values carry float error)", () => {
+  const lbm = (v2 as unknown as LayersFile).layers.find((l) => l.id === "lbm")!;
+  const step = 0.001;
+  // value = offset + code * step lands just under the 4.28 break in doubles
+  const offset = 3.3;
+  const code = 980;
+  const onBreak = offset + code * step;
+
+  it("a value exactly on a break gets the upper class as before", () => {
+    expect(onBreak).toBeLessThan(4.28); // the float error this guards against
+    const exact = classIndex(lbm, 4.28);
+    expect(classIndex(lbm, onBreak, step / 2)).toBe(exact);
+    expect(classIndex(lbm, onBreak)).toBe(exact - 1); // without tolerance it would drop a class
+    // a real value one step below stays in the lower class
+    expect(classIndex(lbm, 4.279, step / 2)).toBe(exact - 1);
+    const scale = scaleFor(lbm, "bu", {});
+    expect(colourFor(scale, onBreak, step / 2)).toBe(colourFor(scale, 4.28));
+    expect(colourFor(scale, onBreak)).not.toBe(colourFor(scale, 4.28));
+    expect(classLabelFor(lbm, onBreak, "en", step / 2)).toBe(classLabelFor(lbm, 4.28, "en"));
+    // the map's step expression agrees
+    const e = compile(fillColour(lbm, "bu", {}, step / 2), "fill", "fill-color");
+    same(evalAt(e, { v: onBreak, k: 0 }), colourFor(scale, 4.28));
+    same(evalAt(e, { v: 4.279, k: 0 }), colourFor(scale, 4.279));
+  });
+});

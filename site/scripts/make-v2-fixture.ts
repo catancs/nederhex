@@ -87,6 +87,18 @@ put("values/gm/density.bin", codes([5000, NULL, 6000]));
 put("values/gm/pop.bin", codes32([931298, NULL32, 70000]));
 put("values/gm/homes.bin", codes([45000, 65534, NULL]));
 
+// wk: two wijken; bu: three buurten (one with no income, one with few homes).
+put("admin/wk.ids.json", JSON.stringify(["WK036300", "WK034400"]));
+put("values/wk/density.bin", codes([5200, 3100]));
+put("admin/bu.ids.json", JSON.stringify(["BU03630000", "BU03630001", "BU03440000"]));
+put("values/bu/density.bin", codes([12000, 800, 4000]));
+put("values/bu/pop.bin", codes([2450, 35, 1200]));
+put("values/bu/homes.bin", codes([1500, 12, 600]));
+// income: offset 0, step 0.1 (code 352 = 35.2); null for the small buurt
+put("values/bu/income.bin", codes([352, NULL, 298]));
+put("values/bu/elev_med.bin", codes([95, 102, 160])); // offset -10, step 0.1: -0.5, 0.2, 6.0
+put("values/bu/p_0_15.bin", codes([125, NULL, 170])); // offset 0, step 0.1: 12.5, null, 17.0
+
 put(
   "names.json",
   JSON.stringify({
@@ -95,8 +107,17 @@ put(
       ["Utrecht", null, null, null],
       ["'s-Gravenhage", null, null, null],
     ],
+    wk: [
+      ["Centrum", 0, null, null],
+      ["Binnenstad", 1, null, null],
+    ],
+    bu: [
+      ["Burgwallen-Oude Zijde", 0, 0, null],
+      ["Haven", 0, 0, null],
+      ["Domplein", 1, 1, null],
+    ],
     h81: [
-      [0, null, null],
+      [0, 0, 1],
       [1, null, null],
       [null, null, null],
       [2, null, null],
@@ -133,6 +154,25 @@ put(
           sparse: "hex/h9.sparse.bin",
           layers: { density: layer("h9", "density", 0.5, 0.25) },
         },
+        wk: {
+          count: 2,
+          ids: "admin/wk.ids.json",
+          sparse: null,
+          layers: { density: layer("wk", "density", 0, 1) },
+        },
+        bu: {
+          count: 3,
+          ids: "admin/bu.ids.json",
+          sparse: null,
+          layers: {
+            density: layer("bu", "density", 0, 1),
+            pop: layer("bu", "pop", 0, 1),
+            homes: layer("bu", "homes", 0, 1),
+            income: layer("bu", "income", 0, 0.1),
+            elev_med: layer("bu", "elev_med", -10, 0.1),
+            p_0_15: layer("bu", "p_0_15", 0, 0.1),
+          },
+        },
         gm: {
           count: 3,
           ids: "admin/gm.ids.json",
@@ -145,6 +185,7 @@ put(
         },
       },
       names: "names.json",
+      stats: "stats/{layer}.json",
       tiles: { url: "tiles/{z}/{x}/{y}.pbf", minzoom: 4, maxzoom: 13, layers: { gm: [4, 9], wk: [9, 12], bu: [11, 13] } },
     },
     null,

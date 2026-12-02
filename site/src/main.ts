@@ -1,15 +1,16 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import "./style.css";
 import type { App, Selection } from "./app";
+import { levelAt } from "./bands";
+import { createStore as createDataStore } from "./data/store";
 import { label, setLang, t } from "./i18n";
-import { loadContract, loadStats } from "./layers";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
-import { dropUnknownSelection, loadSearch } from "./searchData";
-import { LookupAttempts } from "./featureLookup";
+import { loadPlace } from "./place";
+import { loadSearch } from "./searchData";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
-import type { LevelId } from "./types";
+import { ADMIN_LEVELS, type LayersFile, type LevelId, type Stats } from "./types";
 import { createAttribution } from "./ui/attribution";
 import { createBrand } from "./ui/brand";
 import { createLayerPicker } from "./ui/layerPicker";
@@ -17,13 +18,61 @@ import { createModeToggle } from "./ui/modeToggle";
 import { attachSheet } from "./ui/sheet";
 import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
-import { formatHash, parseHash } from "./urlstate";
+import { DEFAULT_LAYER, DEFAULT_ZOOM, formatHash, parseHash } from "./urlstate";
 
-const SEARCH_URL = `${import.meta.env.BASE_URL}data/search.json`;
+/** Resolved at the first frame that draws our data (for the performance harness, in production too). */
+let resolveReady: () => void = () => undefined;
+(window as unknown as { __nxReady: Promise<void> }).__nxReady = new Promise<void>((r) => (resolveReady = r));
+
 async function boot(root: HTMLElement) {
   root.setAttribute("aria-busy", "true");
-  const [contract, stats] = await Promise.all([loadContract(), loadStats()]);
+  const data = createDataStore(import.meta.env.BASE_URL);
+  const index = await data.init();
+
+  // Critical path: the layer contract, the active layer's stats and, for the
+  // level the first screen shows, the id list and the active layer's values.
+  // The layer and zoom are read from the hash before the contract is in, so
+  // these requests start together (a wrong guess only costs a small file).
+  const raw = location.hash.replace(/^#/, "").split("/");
+  const guessLayer = index.levels.gm?.layers[raw[1]] ? raw[1] : DEFAULT_LAYER;
+  const guessMode = raw[2] === "areas" ? "areas" : "hexes";
+  const guessZoom = Number.isFinite(Number(raw[5])) && raw[5] ? Number(raw[5]) : DEFAULT_ZOOM;
+  const firstLevel = levelAt(guessMode, guessZoom);
+  const early: Promise<unknown>[] = [data.values(firstLevel, guessLayer), data.ids(firstLevel)];
+  if (index.levels[firstLevel]?.sparse) early.push(data.sparse(firstLevel));
+  if (firstLevel !== "gm" && index.levels.gm?.layers[guessLayer]) early.push(data.values("gm", guessLayer));
+  for (const p of early) p.catch(() => undefined);
+
+  const stats: Stats = {};
+  const statsLoads = new Map<string, Promise<void>>();
+  const dataListeners = new Set<() => void>();
+  /** Fills `stats[layerId]` from its own small file (stats.json holds every layer and loads at idle). */
+  function statsFor(layerId: string): Promise<void> {
+    if (stats[layerId]) return Promise.resolve();
+    let p = statsLoads.get(layerId);
+    if (!p) {
+      const path = index.stats ? index.stats.replace("{layer}", layerId) : "stats.json";
+      p = fetch(data.url(path))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j: unknown) => {
+          if (!j || typeof j !== "object") return;
+          if (index.stats) stats[layerId] = j as Stats[string];
+          else Object.assign(stats, j);
+          for (const fn of dataListeners) fn();
+        })
+        .catch(() => {
+          statsLoads.delete(layerId); // retry on the next switch
+        });
+      statsLoads.set(layerId, p);
+    }
+    return p;
+  }
+  const firstStats = statsFor(guessLayer);
+  const contract = (await (await fetch(data.url("layers.json"))).json()) as LayersFile;
   const layers = contract.layers;
+  await firstStats;
+
+  const searchUrl = data.url("search.json");
   // `#about` is a page over the map, not map state: boot the default view under it
   const aboutAtBoot = isAboutHash(location.hash);
   const hadHash = location.hash.length > 1 && !aboutAtBoot;
@@ -33,13 +82,13 @@ async function boot(root: HTMLElement) {
   setLang(initial.lang);
   const store = initStore(initial);
   const layerOf = (v: View) => layers.find((l) => l.id === v.layer) ?? layers[0];
+  const tol = (level: string, layerId: string) => data.step(level, layerId) / 2;
 
   const shell = createShell(root);
   const selectListeners = new Set<(s: Selection) => void>();
   const langListeners = new Set<() => void>();
-  let lastProps: { level: string; id: string; props: Props } | null = null;
-  /** True while the selected place's properties are not yet known (shared link, tile not loaded). */
-  let pendingProps = false;
+  /** Figures of the selected place (from a click, or loaded from the value files). */
+  let lastProps: { level: string; id: string; layer: string; props: Props } | null = null;
 
   const brand = createBrand((lang) => store.set({ lang }));
   const picker = createLayerPicker(contract, (layer) => store.set({ layer }));
@@ -55,8 +104,11 @@ async function boot(root: HTMLElement) {
   const map = createMap(shell.mapContainer, initial, {
     contract,
     stats,
+    store: data,
+    index,
+    statsFor,
     onSelect(sel) {
-      lastProps = sel;
+      lastProps = null;
       store.set({ selected: sel ? { level: sel.level, id: sel.id } : null });
     },
     onMove: (pos) => store.set(pos),
@@ -89,18 +141,50 @@ async function boot(root: HTMLElement) {
     tooltip.show(null, layer); // a hover label from the previous layer would be stale
   }
 
-  function emitSelect(view: View, unavailable = false) {
-    const sel = view.selected;
-    const s: Selection = sel
-      ? {
-          level: sel.level as LevelId,
-          id: sel.id,
-          props: lastProps && lastProps.id === sel.id ? lastProps.props : map.selectedProperties(),
-          unavailable,
-        }
-      : null;
-    pendingProps = !!s && s.props === null;
+  /* Selection: figures from the value files ------------------------------------ */
+
+  // A selected place's figures come from the value files, ids and names.json
+  // (loadPlace), whether it was clicked, is off screen or came with a shared
+  // link. Listeners get props: null while they load (the card shows a neutral
+  // state). An unknown area code is dropped, like before; an unknown hex or
+  // a place whose files fail after bounded retries shows "zoom in" instead of
+  // spinning.
+  const TRIES = 3;
+  let selGen = 0;
+  function emit(s: Selection) {
     for (const fn of selectListeners) fn(s);
+  }
+  async function resolveSelection(view: View) {
+    const sel = view.selected;
+    const gen = ++selGen;
+    if (!sel) return emit(null);
+    const level = sel.level as LevelId;
+    const layer = view.layer;
+    if (lastProps && lastProps.id === sel.id && lastProps.level === sel.level && lastProps.layer === layer) {
+      return emit({ level, id: sel.id, props: lastProps.props });
+    }
+    emit({ level, id: sel.id, props: null });
+    for (let attempt = 1; attempt <= TRIES; attempt++) {
+      let props: Props | null;
+      try {
+        props = await loadPlace(data, contract, sel.level, sel.id, layer);
+      } catch {
+        // a file failed to load: pause, then retry a bounded number of times
+        if (gen !== selGen) return;
+        if (attempt === TRIES) return emit({ level, id: sel.id, props: null, unavailable: true });
+        await new Promise((r) => setTimeout(r, 1500));
+        if (gen !== selGen) return;
+        continue;
+      }
+      if (gen !== selGen) return; // the selection or layer changed meanwhile
+      if (!props) {
+        if (ADMIN_LEVELS.includes(level)) store.set({ selected: null }); // a stale area code
+        else emit({ level, id: sel.id, props: null, unavailable: true });
+        return;
+      }
+      lastProps = { level: sel.level, id: sel.id, layer, props };
+      return emit({ level, id: sel.id, props });
+    }
   }
 
   store.subscribe((view, prev) => {
@@ -115,59 +199,13 @@ async function boot(root: HTMLElement) {
       sheet.relabel();
       for (const fn of langListeners) fn();
     }
+    if (view.layer !== prev.layer) void statsFor(view.layer);
     map.apply(view);
     render(view);
-    if (view.selected?.id !== prev.selected?.id || view.selected?.level !== prev.selected?.level) emitSelect(view);
+    const selChanged = view.selected?.id !== prev.selected?.id || view.selected?.level !== prev.selected?.level;
+    if (selChanged || (view.selected && view.layer !== prev.layer)) void resolveSelection(view);
     const hash = formatHash(view);
     if (!isAboutHash(location.hash) && location.hash !== hash) history.replaceState(null, "", hash);
-  });
-
-  // Selection properties come from the click, or (for shared links) from the
-  // tiles once the place is on screen. Until then listeners get props: null
-  // (the card can show a neutral state); a later idle fills them in. A place
-  // is never dropped just because its tile is not loaded.
-  // If the place is off screen (a shared link positioned elsewhere, or a
-  // zoom where its level is not drawn), read it from the archive instead.
-  // Bounded retries: on failure, retry after a pause (and on the next idle);
-  // after the last attempt the card says "zoom in" instead of spinning. It
-  // still fills in if the place's tile loads later (idle handler below).
-  const attempts = new LookupAttempts(3);
-  async function lookupPending() {
-    const sel = store.get().selected;
-    if (!sel) return;
-    const key = `${sel.level}/${sel.id}`;
-    if (!attempts.begin(key)) return;
-    let props: Props | null = null;
-    try {
-      let bbox: [number, number, number, number] | null = null;
-      if (!sel.level.startsWith("h")) bbox = (await loadSearch(SEARCH_URL))?.find((e) => e.id === sel.id)?.bbox ?? null;
-      props = await map.lookup(sel.level, sel.id, bbox);
-    } catch {
-      props = null;
-    }
-    const cur = store.get().selected;
-    const still = !!cur && cur.id === sel.id && cur.level === sel.level && pendingProps;
-    if (props) attempts.done(key);
-    else attempts.fail(key);
-    if (!still) return;
-    if (props) {
-      lastProps = { level: sel.level, id: sel.id, props };
-      pendingProps = false;
-      emitSelect(store.get());
-    } else if (attempts.exhausted(key)) {
-      emitSelect(store.get(), true); // pendingProps stays true: a later idle can still fill it in
-    } else {
-      setTimeout(() => void lookupPending(), 1500);
-    }
-  }
-
-  map.map.on("idle", () => {
-    if (!pendingProps) return;
-    const props = map.selectedProperties();
-    if (props) {
-      pendingProps = false;
-      emitSelect(store.get());
-    } else void lookupPending();
   });
 
   let lastHash = location.hash;
@@ -182,7 +220,6 @@ async function boot(root: HTMLElement) {
       return;
     }
     store.set(parseHash(location.hash, layers));
-    void dropUnknownSelection(store, () => loadSearch(SEARCH_URL));
   });
 
   render(initial);
@@ -197,6 +234,8 @@ async function boot(root: HTMLElement) {
     slots: shell.slots,
     layer: () => layerOf(store.get()),
     visibleLevel: () => map.visibleLevel(),
+    tol,
+    dataUrl: (file) => data.url(file),
     onSelect(fn) {
       selectListeners.add(fn);
       return () => selectListeners.delete(fn);
@@ -205,14 +244,34 @@ async function boot(root: HTMLElement) {
       langListeners.add(fn);
       return () => langListeners.delete(fn);
     },
+    onData(fn) {
+      dataListeners.add(fn);
+      return () => dataListeners.delete(fn);
+    },
     sheet,
   };
-  mountPanel(app, () => loadSearch(SEARCH_URL));
-  void dropUnknownSelection(store, () => loadSearch(SEARCH_URL));
+  mountPanel(app, () => loadSearch(searchUrl));
+  dataListeners.add(() => render(store.get()));
 
   await map.ready;
   root.removeAttribute("aria-busy");
-  if (initial.selected) emitSelect(store.get());
+  if (initial.selected) void resolveSelection(store.get());
+
+  await map.firstPaint;
+  resolveReady();
+  // every layer's statistics in one file, at idle: later layer switches need no stats request
+  const idle = (cb: () => void) =>
+    "requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 3000 }) : setTimeout(cb, 200);
+  idle(() => {
+    fetch(data.url("stats.json"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((all: Stats | null) => {
+        if (!all) return;
+        for (const [k, v] of Object.entries(all)) stats[k] ??= v;
+        for (const fn of dataListeners) fn();
+      })
+      .catch(() => undefined);
+  });
 }
 
 const root = document.getElementById("app")!;

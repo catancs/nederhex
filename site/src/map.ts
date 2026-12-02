@@ -1,29 +1,28 @@
-import maplibregl, {
-  type ExpressionSpecification,
-  type FilterSpecification,
-  type MapGeoJSONFeature,
-  type Map as MLMap,
-} from "maplibre-gl";
-import { PMTiles, Protocol } from "pmtiles";
-import { lookupFeature } from "./featureLookup";
-import { BANDS, levelAt, outlineAt } from "./bands";
+import maplibregl, { type ExpressionSpecification, type MapGeoJSONFeature, type Map as MLMap } from "maplibre-gl";
+import { BANDS, crossfadeOpacity, hexLayerZoom, levelAt, outlineAt } from "./bands";
 import { MAX_BOUNDS, NL_FIT } from "./bounds";
-import { fillExpression, hasValueFilter, noValueFilterAt, SPARSE_COLOUR, sparseFilter } from "./layers";
+import { LatestOnly, type Index, type Store as DataStore } from "./data/store";
+import { edgeColour, fillColour, nodataOpacity, rangeOpacity, sparseApplies, sparseColour } from "./layers";
+import { placeProps, type Props } from "./place";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
-import { ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
+import { ADMIN_LEVELS, ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
 import { MAX_ZOOM, MIN_ZOOM } from "./urlstate";
 
 export const POSITRON = "https://tiles.openfreemap.org/styles/positron";
-export const SOURCE = "nederhex";
-const TILES_FILE = "data/nederhex.pmtiles";
+/** Vector source of the admin areas (static geometry-only tiles, feature id = `i`). */
+export const ADMIN_SOURCE = "nx-admin";
 export { NL_FIT };
-
-export type Props = Record<string, string | number | boolean | null | undefined>;
+export type { Props };
 
 export interface MapDeps {
   contract: LayersFile;
+  /** Shared statistics, filled per layer as they load (see `statsFor`). */
   stats: Stats;
+  store: DataStore;
+  index: Index;
+  /** Resolves once `stats[layerId]` is in (or failed to load). */
+  statsFor(layerId: string): Promise<void>;
   /** Called when the user clicks a place (or empty map: null). */
   onSelect(sel: { level: LevelId; id: string; props: Props } | null): void;
   /** Called after the user moves the map. */
@@ -38,15 +37,13 @@ export interface MapController {
   apply(view: View): void;
   /** Level currently coloured for a mode at the map's zoom. */
   visibleLevel(): LevelId;
-  /** Properties of the selected feature if its tile is loaded. */
-  selectedProperties(): Props | null;
-  /** Properties of any place read from the archive (off-screen selections); bbox helps admin areas. */
-  lookup(level: string, id: string, bbox?: [number, number, number, number] | null): Promise<Props | null>;
   /** Outline places whose value lies in [min, max) at the visible level; null clears. */
   highlightRange(range: { min: number; max: number } | null): void;
   /** Fit a [w, s, e, n] box (search results), optionally keeping the zoom inside a band. */
   fitBbox(bbox: [number, number, number, number], opts?: { minZoom?: number; maxZoom?: number }): void;
   ready: Promise<void>;
+  /** Resolves at the first frame that draws our data (hexes, or areas in areas mode). */
+  firstPaint: Promise<void>;
 }
 
 const id = {
@@ -59,31 +56,78 @@ const id = {
   range: (l: string) => `nx-range-${l}`,
 };
 const isHex = (l: LevelId) => HEX_LEVELS.includes(l);
-const NONE: FilterSpecification = ["boolean", false];
-
-let protocol: Protocol | null = null;
+const sourceOf = (l: LevelId) => (isHex(l) ? `nx-${l}` : ADMIN_SOURCE);
+/** Source maxzoom per hex level; MapLibre overzooms beyond (hex edges are straight). */
+const HEX_MAXZOOM: Record<string, number> = { h81: 8, h9: 10, h1: 12 };
+/** A level is "near" (loaded and prepared ahead) within this many zoom steps of its band. */
+const NEAR = 1;
 
 function labelExpression(lang: string): ExpressionSpecification {
   return ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]];
 }
 
-export function createMap(container: HTMLElement, view: View, deps: MapDeps): MapController {
-  if (!protocol) {
-    protocol = new Protocol();
-    maplibregl.addProtocol("pmtiles", protocol.tile);
+/* Tile protocols ----------------------------------------------------------- */
+
+// Registered once; the handlers read the current app's store.
+let protocolStore: DataStore | null = null;
+let protocolIndex: Index | null = null;
+let adminTiles: Promise<Set<string>> | null = null;
+
+function registerProtocols(store: DataStore, index: Index) {
+  if (!protocolStore) {
+    // hex tiles are built in the geometry worker; the main thread only relays the bytes
+    maplibregl.addProtocol("nxhex", async (params) => {
+      const m = /^nxhex:\/\/(h81|h9|h1)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+      if (!m || !protocolStore) return { data: new ArrayBuffer(0) };
+      return { data: await protocolStore.hexTile(m[1], +m[2], +m[3], +m[4]) };
+    });
+    // admin tiles are static files; tiles over sea or outside a level's zooms were never
+    // written, so ask only for listed ones (no 404s in the console)
+    maplibregl.addProtocol("nxadm", async (params, abort) => {
+      const m = /^nxadm:\/\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+      if (!m || !protocolStore || !protocolIndex || !adminTiles) return { data: new ArrayBuffer(0) };
+      const path = protocolIndex.tiles.url.replace("{z}", m[1]).replace("{x}", m[2]).replace("{y}", m[3]);
+      if (!(await adminTiles).has(path)) return { data: new ArrayBuffer(0) };
+      const res = await fetch(protocolStore.url(path), { signal: abort.signal });
+      if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+      return { data: await res.arrayBuffer() };
+    });
   }
-  // one archive instance shared by the map and off-screen lookups (one header, one cache)
-  const tilesUrl = new URL(TILES_FILE, new URL(import.meta.env.BASE_URL, location.href)).href;
-  const archive = new PMTiles(tilesUrl);
-  protocol.add(archive);
+  protocolStore = store;
+  protocolIndex = index;
+}
+
+function loadAdminTileList(store: DataStore): Promise<Set<string>> {
+  adminTiles ??= fetch(store.url("files.txt"))
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`files.txt: HTTP ${r.status}`))))
+    .then((text) => new Set(text.split("\n").filter((l) => l.startsWith("tiles/"))))
+    .catch((err) => {
+      adminTiles = null; // retry on the next tile
+      throw err;
+    });
+  return adminTiles;
+}
+
+/* Map ------------------------------------------------------------------------ */
+
+export function createMap(container: HTMLElement, view: View, deps: MapDeps): MapController {
+  const { store, index } = deps;
+  registerProtocols(store, index);
   const layersById = new Map(deps.contract.layers.map((l) => [l.id, l]));
   let current = view;
-  let hovered: { level: LevelId; id: string } | null = null;
-  let selected: { level: string; id: string } | null = null;
+  let hovered: { level: LevelId; i: number } | null = null;
+  let selected: { level: LevelId; i: number } | null = null;
+  const selectGuard = new LatestOnly();
   let labelLang = "";
   let styledLayer = "";
   let styledMode = "";
   let loaded = false;
+  let adminAdded = false;
+  let painted = false;
+  /** Layer whose values are in each level's feature state ("" when cleared). */
+  const applied: Record<string, string> = {};
+  const guards: Record<string, LatestOnly> = {};
+  for (const l of ALL_LEVELS) guards[l] = new LatestOnly();
   /** Last position the map reported or was sent to; only other changes (hash edits) move the map. */
   let known = { z: view.z, lat: view.lat, lon: view.lon };
 
@@ -111,91 +155,136 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
 
   const layerOf = (v: View): Layer => layersById.get(v.layer) ?? deps.contract.layers[0];
   const modeOf = (v: View) => effectiveMode(v, layerOf(v));
+  const tol = (level: string, layerId: string) => store.step(level, layerId) / 2;
+  const target = (level: LevelId, i: number) => ({ source: sourceOf(level), sourceLayer: level, id: i });
+  const hasSource = (level: LevelId) => !!map.getSource(sourceOf(level));
+  let symbolsBefore: string | undefined;
 
-  function addLayers() {
+  /* Layers ------------------------------------------------------------------- */
+
+  const band = (l: LevelId) => ({ minzoom: BANDS[l].min, maxzoom: Math.min(24, BANDS[l].max) });
+  const selectedOrHover: ExpressionSpecification = [
+    "any",
+    ["boolean", ["feature-state", "selected"], false],
+    ["boolean", ["feature-state", "hover"], false],
+  ];
+
+  function addFills(l: LevelId, before: string | undefined) {
+    const common = { source: sourceOf(l), "source-layer": l };
+    const fade = isHex(l) ? hexLayerZoom(l) : band(l);
+    // value fill: colour from feature state, transparent without a value; zoom-only opacity crossfades hex levels
+    map.addLayer(
+      { id: id.fill(l), type: "fill", ...common, ...fade, layout: { visibility: "none" }, paint: { "fill-color": "rgba(0,0,0,0)", "fill-opacity": crossfadeOpacity(l, 0.86) } },
+      before,
+    );
+    // hatched no data (fill-pattern cannot read feature state: its opacity does), sharp band
+    map.addLayer(
+      { id: id.nodata(l), type: "fill", ...common, ...band(l), layout: { visibility: "none" }, paint: { "fill-pattern": "nx-hatch", "fill-opacity": nodataOpacity } },
+      before,
+    );
+    if (isHex(l)) {
+      // "very few residents": its own pale class, not hatched no-data
+      map.addLayer(
+        { id: id.sparse(l), type: "fill", ...common, ...fade, layout: { visibility: "none" }, paint: { "fill-color": sparseColour, "fill-opacity": crossfadeOpacity(l, 0.92) } },
+        before,
+      );
+      // hairline gaps between hexes keep the grid legible
+      map.addLayer(
+        {
+          id: id.edge(l),
+          type: "line",
+          ...common,
+          ...fade,
+          layout: { visibility: "none" },
+          paint: {
+            "line-color": edgeColour,
+            "line-opacity": crossfadeOpacity(l, 0.75),
+            "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 9, 0.6, 13, 1.2],
+          },
+        },
+        before,
+      );
+    }
+  }
+
+  function addLines(l: LevelId, before: string | undefined) {
+    const common = { source: sourceOf(l), "source-layer": l, ...band(l) };
+    map.addLayer(
+      { id: id.range(l), type: "line", ...common, layout: { "line-join": "round", visibility: "none" }, paint: { "line-color": "#1b2430", "line-width": 1.6, "line-opacity": 0 } },
+      before,
+    );
+    map.addLayer(
+      {
+        id: id.hl(l),
+        type: "line",
+        ...common,
+        layout: { "line-join": "round", visibility: "none" },
+        paint: {
+          "line-color": ["case", ["boolean", ["feature-state", "selected"], false], "#1b2430", "#ffffff"],
+          "line-width": ["case", ["boolean", ["feature-state", "selected"], false], 2.6, 2],
+          "line-opacity": ["case", selectedOrHover, 1, 0],
+        },
+      },
+      before,
+    );
+  }
+
+  /** Hex sources and layers; admin ones come later (`addAdmin`) below the same symbols. */
+  function addHexLayers() {
     const { image, pixelRatio } = hatchImage();
     if (!map.hasImage("nx-hatch")) map.addImage("nx-hatch", image, { pixelRatio });
-    map.addSource(SOURCE, { type: "vector", url: "pmtiles://" + tilesUrl, promoteId: "id" });
-    const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
-    const band = (l: LevelId) => ({ minzoom: BANDS[l].min, maxzoom: Math.min(24, BANDS[l].max) });
-    const selectedOrHover: ExpressionSpecification = [
-      "any",
-      ["boolean", ["feature-state", "selected"], false],
-      ["boolean", ["feature-state", "hover"], false],
-    ];
-
-    for (const l of ALL_LEVELS) {
-      const common = { source: SOURCE, "source-layer": l, ...band(l) };
-      map.addLayer({ id: id.fill(l), type: "fill", ...common, paint: { "fill-color": "#ccc", "fill-opacity": 0.86 } }, before);
-      map.addLayer({ id: id.nodata(l), type: "fill", ...common, paint: { "fill-pattern": "nx-hatch", "fill-opacity": 0.9 } }, before);
-      if (isHex(l)) {
-        // "very few residents": its own pale class, not hatched no-data
-        map.addLayer(
-          { id: id.sparse(l), type: "fill", ...common, filter: NONE, paint: { "fill-color": SPARSE_COLOUR, "fill-opacity": 0.92 } },
-          before,
-        );
-        // hairline gaps between hexes keep the grid legible
-        map.addLayer(
-          {
-            id: id.edge(l),
-            type: "line",
-            ...common,
-            paint: {
-              "line-color": "#f7f8f6",
-              "line-opacity": 0.75,
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.3, 9, 0.6, 13, 1.2],
-            },
-          },
-          before,
-        );
-      }
+    symbolsBefore = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+    for (const l of HEX_LEVELS) {
+      map.addSource(sourceOf(l), {
+        type: "vector",
+        tiles: [`nxhex://${l}/{z}/{x}/{y}`],
+        minzoom: 0,
+        maxzoom: HEX_MAXZOOM[l],
+        bounds: MAX_BOUNDS,
+      });
     }
-    // admin outlines sit over every fill
-    for (const l of ALL_LEVELS.filter((x) => !isHex(x))) {
+    for (const l of HEX_LEVELS) addFills(l, symbolsBefore);
+    for (const l of HEX_LEVELS) addLines(l, symbolsBefore);
+  }
+
+  /**
+   * Admin areas: deferred until the first hex frame in hexes mode (the
+   * outlines are not needed to read the first screen); at once in areas mode.
+   */
+  function addAdmin() {
+    if (adminAdded || !loaded) return;
+    adminAdded = true;
+    void loadAdminTileList(store).catch(() => undefined);
+    const t = index.tiles;
+    map.addSource(ADMIN_SOURCE, {
+      type: "vector",
+      tiles: ["nxadm://{z}/{x}/{y}"],
+      minzoom: t.minzoom,
+      maxzoom: t.maxzoom,
+      bounds: MAX_BOUNDS,
+      promoteId: "i",
+    });
+    // fills under the hex range/highlight lines, outlines over every fill
+    const firstHexLine = id.range(HEX_LEVELS[0]);
+    for (const l of ADMIN_LEVELS) addFills(l, firstHexLine);
+    for (const l of ADMIN_LEVELS) {
       map.addLayer(
         {
           id: id.outline(l),
           type: "line",
-          source: SOURCE,
+          source: ADMIN_SOURCE,
           "source-layer": l,
           ...band(l),
           layout: { "line-join": "round" },
           paint: { "line-color": "#1b2430", "line-opacity": 0.4, "line-width": 0.8 },
         },
-        before,
+        firstHexLine,
       );
     }
-    for (const l of ALL_LEVELS) {
-      map.addLayer(
-        {
-          id: id.range(l),
-          type: "line",
-          source: SOURCE,
-          "source-layer": l,
-          ...band(l),
-          filter: NONE,
-          layout: { "line-join": "round", visibility: "none" },
-          paint: { "line-color": "#1b2430", "line-width": 1.6 },
-        },
-        before,
-      );
-      map.addLayer(
-        {
-          id: id.hl(l),
-          type: "line",
-          source: SOURCE,
-          "source-layer": l,
-          ...band(l),
-          layout: { "line-join": "round" },
-          paint: {
-            "line-color": ["case", ["boolean", ["feature-state", "selected"], false], "#1b2430", "#ffffff"],
-            "line-width": ["case", ["boolean", ["feature-state", "selected"], false], 2.6, 2],
-            "line-opacity": ["case", selectedOrHover, 1, 0],
-          },
-        },
-        before,
-      );
-    }
+    for (const l of ADMIN_LEVELS) addLines(l, symbolsBefore);
+    styledLayer = "";
+    styleLayer(current);
+    if (selected && !isHex(selected.level)) map.setFeatureState(target(selected.level, selected.i), { selected: true });
   }
 
   function setLabels(lang: string) {
@@ -208,31 +297,112 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     }
   }
 
+  /* Values in feature state ---------------------------------------------------- */
+
+  /** Levels drawn for a view (mode and layer), whatever the zoom. */
+  const drawnLevels = (v: View): LevelId[] => {
+    const layer = layerOf(v);
+    const mode = modeOf(v);
+    return ALL_LEVELS.filter((l) => (mode === "hexes") === isHex(l) && layer.levels.includes(l));
+  };
+  /** Whether a level is on screen at zoom z (its band, widened by the crossfade for hexes). */
+  const onScreen = (l: LevelId, z: number) => {
+    const r = isHex(l) ? hexLayerZoom(l) : band(l);
+    return z >= r.minzoom && z < r.maxzoom;
+  };
+  const near = (l: LevelId, z: number) => z >= BANDS[l].min - NEAR && z < BANDS[l].max + NEAR;
+
+  function writeStates(level: LevelId, layer: Layer) {
+    const n = index.levels[level]?.count ?? 0;
+    for (let i = 0; i < n; i++) {
+      const st = store.stateAt(level, layer, i);
+      if (st) map.setFeatureState(target(level, i), st);
+    }
+  }
+
+  /**
+   * Clear a level's values (nothing drawn) rather than show another layer's
+   * colours. Written as k = -1 per place, not with removeFeatureState: after a
+   * whole-layer removal MapLibre (5.24) also drops falsy props set in the same
+   * frame (`if (!newState[prop])`), which would erase k = 0 of the next layer.
+   */
+  function clearStates(level: LevelId) {
+    if (applied[level] === "") return;
+    applied[level] = "";
+    const n = index.levels[level]?.count ?? 0;
+    for (let i = 0; i < n; i++) map.setFeatureState(target(level, i), { v: null, k: -1 });
+  }
+
+  /** Paint and feature state of a level for a layer, together, once its values, sparse flags and stats are in. */
+  function showLayerAt(level: LevelId, layer: Layer) {
+    if (applied[level] === layer.id) return;
+    if (!hasSource(level)) return;
+    const needs: Promise<unknown>[] = [store.values(level, layer.id), deps.statsFor(layer.id)];
+    if (sparseApplies(layer, level)) needs.push(store.sparse(level));
+    void guards[level]
+      .run(Promise.all(needs), () => {
+        if (layerOf(current).id !== layer.id || !hasSource(level)) return;
+        map.setPaintProperty(id.fill(level), "fill-color", fillColour(layer, level, deps.stats, tol(level, layer.id)));
+        writeStates(level, layer);
+        applied[level] = layer.id;
+        if (level === levelAt(modeOf(current), map.getZoom())) performance.mark("nx-layer-applied");
+        checkFirstPaint();
+      })
+      .catch(() => undefined); // a failed file: the level stays empty; the next sync retries
+  }
+
+  /**
+   * Bring each drawn level's feature state to the active layer: at once where
+   * the data is loaded, in the foreground for levels on screen or near, and
+   * never leaving another layer's colours on screen.
+   */
+  function sync() {
+    if (!loaded) return;
+    const layer = layerOf(current);
+    const z = map.getZoom();
+    for (const l of drawnLevels(current)) {
+      if (applied[l] === layer.id || !hasSource(l)) continue;
+      if (onScreen(l, z) && applied[l]) clearStates(l);
+      if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
+    }
+    // the next hex level's polygons are prepared in the worker before its band is reached
+    if (modeOf(current) === "hexes") for (const l of HEX_LEVELS) if (near(l, z)) void store.prepareHex(l).catch(() => undefined);
+  }
+
+  /** Idle-time loading after the first paint: other levels' active layer, then other layers for what is on screen. */
+  function prefetch() {
+    if (!painted) return;
+    const layer = layerOf(current);
+    const mode = modeOf(current);
+    const z = map.getZoom();
+    const levels = drawnLevels(current);
+    const visible = levels.filter((l) => near(l, z));
+    const others = ALL_LEVELS.filter((l) => !levels.includes(l) && layer.levels.includes(l));
+    const order = [...visible, ...levels.filter((l) => !visible.includes(l)), ...others];
+    const rest = deps.contract.layers.filter((l) => l.id !== layer.id).map((l) => l.id);
+    store.prefetch(order, [layer.id, ...rest], {
+      geometry: mode === "hexes" ? visible.filter(isHex) : [],
+      others: visible,
+    });
+  }
+
   function styleLayer(v: View) {
     const layer = layerOf(v);
     const mode = modeOf(v);
     if (layer.id === styledLayer && mode === styledMode) return;
     styledLayer = layer.id;
     styledMode = mode;
+    const drawn = drawnLevels(v);
     for (const l of ALL_LEVELS) {
-      const drawn = (mode === "hexes") === isHex(l) && layer.levels.includes(l);
-      const vis = drawn ? "visible" : "none";
-      map.setLayoutProperty(id.fill(l), "visibility", vis);
-      map.setLayoutProperty(id.nodata(l), "visibility", vis);
-      map.setLayoutProperty(id.hl(l), "visibility", vis);
-      if (isHex(l)) {
-        map.setLayoutProperty(id.edge(l), "visibility", vis);
-        map.setLayoutProperty(id.sparse(l), "visibility", vis);
-      }
-      if (drawn) {
-        map.setPaintProperty(id.fill(l), "fill-color", fillExpression(layer, l, deps.stats));
-        map.setFilter(id.fill(l), hasValueFilter(layer));
-        map.setFilter(id.nodata(l), noValueFilterAt(layer, l));
-        if (isHex(l)) map.setFilter(id.sparse(l), sparseFilter(layer, l));
+      if (!map.getLayer(id.fill(l))) continue;
+      const vis = drawn.includes(l) ? "visible" : "none";
+      for (const k of [id.fill(l), id.nodata(l), id.hl(l), ...(isHex(l) ? [id.edge(l), id.sparse(l)] : [])]) {
+        map.setLayoutProperty(k, "visibility", vis);
       }
     }
     // Outlines: dark hairlines over hexes; pale separators between area fills.
-    for (const l of ALL_LEVELS.filter((x) => !isHex(x))) {
+    for (const l of ADMIN_LEVELS) {
+      if (!map.getLayer(id.outline(l))) continue;
       map.setPaintProperty(id.outline(l), "line-color", mode === "hexes" ? "#1b2430" : "#f7f8f6");
       map.setPaintProperty(id.outline(l), "line-opacity", mode === "hexes" ? 0.45 : 0.9);
       map.setPaintProperty(
@@ -243,14 +413,35 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     }
   }
 
+  /* Selection and hover ---------------------------------------------------------- */
+
   function setSelected(sel: { level: string; id: string } | null) {
-    if (selected?.id === sel?.id && selected?.level === sel?.level) return;
-    if (selected) map.setFeatureState({ source: SOURCE, sourceLayer: selected.level, id: selected.id }, { selected: false });
-    selected = sel;
-    if (sel) map.setFeatureState({ source: SOURCE, sourceLayer: sel.level, id: sel.id }, { selected: true });
+    const level = sel?.level as LevelId | undefined;
+    void selectGuard.run(
+      (async () => {
+        if (!sel || !level || !ALL_LEVELS.includes(level)) return -1;
+        await store.ids(level);
+        return store.indexOf(level, sel.id);
+      })().catch(() => -1),
+      (i) => {
+        const next = level && i >= 0 ? { level, i } : null;
+        if (selected?.i === next?.i && selected?.level === next?.level) return;
+        if (selected && hasSource(selected.level)) map.setFeatureState(target(selected.level, selected.i), { selected: false });
+        selected = next;
+        if (next && hasSource(next.level)) map.setFeatureState(target(next.level, next.i), { selected: true });
+      },
+    );
+  }
+
+  function setHover(next: { level: LevelId; i: number } | null) {
+    if (hovered?.i === next?.i && hovered?.level === next?.level) return;
+    if (hovered && hasSource(hovered.level)) map.setFeatureState(target(hovered.level, hovered.i), { hover: false });
+    hovered = next;
+    if (next) map.setFeatureState(target(next.level, next.i), { hover: true });
   }
 
   function apply(v: View) {
+    const prev = current;
     current = v;
     const moved =
       Math.abs(known.lat - v.lat) > 1e-4 || Math.abs(known.lon - v.lon) > 1e-4 || Math.abs(known.z - v.z) > 0.01;
@@ -259,46 +450,56 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       map.jumpTo({ center: [v.lon, v.lat], zoom: v.z });
     }
     if (!loaded) return;
+    if (modeOf(v) === "areas") addAdmin();
     setLabels(v.lang);
     styleLayer(v);
     setSelected(v.selected);
+    sync();
+    if (prev.layer !== v.layer || modeOf(prev) !== modeOf(v)) prefetch();
   }
 
   const fillLayerIds = () => {
-    const mode = modeOf(current);
-    const lvl = levelAt(mode, map.getZoom());
+    const lvl = levelAt(modeOf(current), map.getZoom());
     return [id.fill(lvl), id.nodata(lvl), id.sparse(lvl)].filter((x) => map.getLayer(x));
   };
 
-  function hit(point: maplibregl.PointLike): MapGeoJSONFeature | undefined {
+  /** The place under a point: level, index and string id (hex `{level}_{q}_{r}`, CBS code for areas). */
+  function hit(point: maplibregl.PointLike): { level: LevelId; i: number; id: string } | null {
     const layers = fillLayerIds();
-    if (!layers.length) return undefined;
-    return map.queryRenderedFeatures(point, { layers })[0];
+    if (!layers.length) return null;
+    const f: MapGeoJSONFeature | undefined = map.queryRenderedFeatures(point, { layers })[0];
+    if (!f || f.id === undefined) return null;
+    const level = f.sourceLayer as LevelId;
+    const i = Number(f.id);
+    if (isHex(level)) {
+      if (!store.stateAt(level, layerOf(current), i)) return null; // values not in yet: nothing drawn there
+      const hexId = store.idAt(level, i);
+      return hexId ? { level, i, id: hexId } : null;
+    }
+    const code = f.properties?.id;
+    return typeof code === "string" ? { level, i, id: code } : null;
   }
 
-  function setHover(next: { level: LevelId; id: string } | null) {
-    if (hovered?.id === next?.id && hovered?.level === next?.level) return;
-    if (hovered) map.setFeatureState({ source: SOURCE, sourceLayer: hovered.level, id: hovered.id }, { hover: false });
-    hovered = next;
-    if (next) map.setFeatureState({ source: SOURCE, sourceLayer: next.level, id: next.id }, { hover: true });
-  }
+  let names: Awaited<ReturnType<DataStore["names"]>> | null = null;
+  const propsOf = (h: { level: LevelId; i: number; id: string }) => placeProps(store, deps.contract, names, h.level, h.i, h.id);
 
   let frame = 0;
   map.on("mousemove", (e) => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      const f = hit(e.point);
-      if (!f || f.id === undefined) {
+      const h = hit(e.point);
+      if (!h) {
         setHover(null);
         map.getCanvas().style.cursor = "";
         deps.onHover?.(null);
         return;
       }
-      const level = f.sourceLayer as LevelId;
-      setHover({ level, id: String(f.id) });
+      setHover({ level: h.level, i: h.i });
       map.getCanvas().style.cursor = "pointer";
-      deps.onHover?.({ level, props: f.properties as Props, point: e.point });
+      // area names come from names.json, loaded on the first hover (the code shows until then)
+      if (!names && !isHex(h.level)) void store.names().then((n) => (names = n)).catch(() => undefined);
+      deps.onHover?.({ level: h.level, props: propsOf(h), point: e.point });
     });
   });
   map.on("mouseout", () => {
@@ -306,60 +507,74 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     deps.onHover?.(null);
   });
   map.on("click", (e) => {
-    const f = hit(e.point);
-    if (!f || f.id === undefined) return deps.onSelect(null);
-    deps.onSelect({ level: f.sourceLayer as LevelId, id: String(f.id), props: f.properties as Props });
+    const h = hit(e.point);
+    if (!h) return deps.onSelect(null);
+    deps.onSelect({ level: h.level, id: h.id, props: propsOf(h) });
   });
   map.on("moveend", () => {
     const c = map.getCenter();
     known = { z: +map.getZoom().toFixed(2), lat: +c.lat.toFixed(4), lon: +c.lng.toFixed(4) };
     current = { ...current, ...known };
     deps.onMove(known);
+    sync();
+    prefetch();
   });
+  map.on("zoom", sync);
+  // values prefetched for a drawn level go into feature state at idle time, not during the next zoom
+  let warmQueued = false;
+  store.onValues((level, layerId) => {
+    if (!loaded || warmQueued || layerId !== layerOf(current).id || !drawnLevels(current).includes(level as LevelId)) return;
+    warmQueued = true;
+    const run = () => {
+      warmQueued = false;
+      sync();
+      const layer = layerOf(current);
+      for (const l of drawnLevels(current)) if (applied[l] !== layer.id && store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
+    };
+    if ("requestIdleCallback" in window) requestIdleCallback(run, { timeout: 1000 });
+    else setTimeout(run, 50);
+  });
+
+  /* First paint ------------------------------------------------------------------- */
+
+  let resolveFirst: () => void = () => undefined;
+  const firstPaint = new Promise<void>((r) => (resolveFirst = r));
+  function checkFirstPaint() {
+    if (painted || !loaded) return;
+    const lvl = levelAt(modeOf(current), map.getZoom());
+    if (applied[lvl] !== layerOf(current).id || !hasSource(lvl) || !map.isSourceLoaded(sourceOf(lvl))) return;
+    painted = true;
+    map.off("render", checkFirstPaint);
+    performance.mark("nx-first-hex");
+    resolveFirst();
+    addAdmin();
+    prefetch();
+  }
+  map.on("render", checkFirstPaint);
 
   const ready = new Promise<void>((resolve) => {
     map.on("load", () => {
-      addLayers();
+      addHexLayers();
       loaded = true;
       apply(current);
       resolve();
     });
   });
 
-  function selectedProperties(): Props | null {
-    if (!selected || !map.getSource(SOURCE)) return null;
-    const found = map.querySourceFeatures(SOURCE, {
-      sourceLayer: selected.level,
-      filter: ["==", ["get", "id"], selected.id],
-    });
-    return (found[0]?.properties as Props) ?? null;
-  }
-
   return {
     map,
     apply,
     ready,
+    firstPaint,
     visibleLevel: () => levelAt(modeOf(current), map.getZoom()),
-    selectedProperties,
-    lookup: (level, id, bbox) =>
-      lookupFeature((z, x, y) => archive.getZxy(z, x, y), level, id, bbox) as Promise<Props | null>,
     highlightRange(range) {
       const layer = layerOf(current);
+      const lvl = levelAt(modeOf(current), map.getZoom());
       for (const l of ALL_LEVELS) {
         if (!map.getLayer(id.range(l))) continue;
-        const on = range && l === levelAt(modeOf(current), map.getZoom());
+        const on = !!range && l === lvl;
         map.setLayoutProperty(id.range(l), "visibility", on ? "visible" : "none");
-        map.setFilter(
-          id.range(l),
-          on
-            ? [
-                "all",
-                ["has", layer.field],
-                [">=", ["to-number", ["get", layer.field]], range.min],
-                ["<", ["to-number", ["get", layer.field]], range.max],
-              ]
-            : NONE,
-        );
+        map.setPaintProperty(id.range(l), "line-opacity", on && range ? rangeOpacity(range, tol(l, layer.id)) : 0);
       }
     },
     fitBbox([w, s, e, n], opts = {}) {

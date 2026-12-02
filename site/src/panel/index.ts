@@ -2,7 +2,6 @@ import type { App, Selection } from "../app";
 import { BANDS } from "../bands";
 import { getLang, t } from "../i18n";
 import type { SearchEntry } from "../search-normalise";
-import { selectionNeedsIndex } from "../searchData";
 import { ADMIN_LEVELS, type LevelId } from "../types";
 import { h } from "../ui/dom";
 import { formatHash } from "../urlstate";
@@ -11,8 +10,6 @@ import { cardModel, createCard } from "./card";
 import { createExtremes } from "./extremes";
 import { createLegend } from "./legend";
 import { createSearch } from "./search";
-
-const dataUrl = (file: string) => `${import.meta.env.BASE_URL}data/${file}`;
 
 /** Zoom range that shows a level's own fill (search and extremes fit into it). */
 function zoomFor(level: string): { minZoom?: number; maxZoom?: number } {
@@ -102,7 +99,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
   /* About ----------------------------------------------------------------- */
 
   const about = createAbout({
-    dataUrl,
+    dataUrl: (file) => app.dataUrl(file),
     mapHash: () => formatHash(store.get()),
     setLang: (lang) => store.set({ lang }),
   });
@@ -123,7 +120,8 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
     // re-render the card and extremes only when their content changes, not on
     // every pan (the card is a live region and holds focus on its close button)
     const showCard = !!sel && view.selected?.id === sel.id;
-    const ck = showCard ? `${sel!.level}|${sel!.id}|${selVersion}|${layer.id}|${lang}|${byId.size}` : `empty|${lang}`;
+    const hasStats = !!stats[layer.id];
+    const ck = showCard ? `${sel!.level}|${sel!.id}|${selVersion}|${layer.id}|${lang}|${byId.size}|${hasStats}` : `empty|${lang}`;
     if (ck !== cardKey) {
       cardKey = ck;
       if (showCard && sel) card.render(
@@ -137,14 +135,15 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
           lang,
           fallbackName: byId.get(sel.id)?.name,
           unavailable: sel.unavailable,
+          tol: app.tol(sel.level, layer.id),
         }),
       );
       else card.renderEmpty();
     }
 
     const raw = sel && sel.level === level && props ? props[layer.field] : null;
-    legend.update({ layer, level, lang, selected: typeof raw === "number" && Number.isFinite(raw) ? raw : null });
-    const ek = `${layer.id}|${lang}`;
+    legend.update({ layer, level, lang, selected: typeof raw === "number" && Number.isFinite(raw) ? raw : null, tol: app.tol(level, layer.id) });
+    const ek = `${layer.id}|${lang}|${hasStats}`;
     if (ek !== extremesKey) {
       extremesKey = ek;
       extremes.update(layer, stats[layer.id]?.gm);
@@ -178,11 +177,10 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
 
   app.onSelect((s) => {
     sel = s;
-    // a shared area whose tile is not loaded yet is named from the index; clicks carry their feature
-    if (selectionNeedsIndex(s) && !byId.size) void ensureSearch();
     selVersion++;
     refresh();
   });
+  app.onData(() => refresh());
   store.subscribe(() => refresh());
   app.onLang(() => {
     search.relabel();

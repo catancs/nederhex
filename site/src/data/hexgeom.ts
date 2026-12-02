@@ -22,6 +22,16 @@ const SQRT3 = Math.sqrt(3);
 const COS = [0, 1, 2, 3, 4, 5].map((k) => Math.cos((k * 60 * Math.PI) / 180));
 const SIN = [0, 1, 2, 3, 4, 5].map((k) => Math.sin((k * 60 * Math.PI) / 180));
 
+/** Centre [lon, lat] of a hex id `{level}_{q}_{r}` (pipeline hexgrid.centers), or null. */
+export function hexCentre(id: string): [number, number] | null {
+  const m = /^(h81|h9|h1)_(-?\d+)_(-?\d+)$/.exec(id);
+  if (!m) return null;
+  const s = hexSize(m[1]);
+  const q = Number(m[2]);
+  const r = Number(m[3]);
+  return laeaToLonLat(1.5 * s * q, SQRT3 * s * (r + q / 2));
+}
+
 /** Number of doubles per hex in a ring buffer: 7 vertices (closed) x 2. */
 export const RING_STRIDE = 14;
 

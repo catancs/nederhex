@@ -1,7 +1,7 @@
 import { formatValue } from "../format";
 import { label, t } from "../i18n";
 import { classLabelFor, colourFor, scaleFor, sparseApplies, SPARSE_COLOUR, yearFor } from "../layers";
-import type { Props } from "../map";
+import type { Props } from "../place";
 import type { Lang, Layer, LayersFile, LevelId, Stats } from "../types";
 import { HEX_LEVELS } from "../types";
 import { h } from "../ui/dom";
@@ -45,13 +45,15 @@ export interface CardInput {
   layer: Layer;
   level: LevelId;
   id: string;
-  /** Feature properties; null while the place's tile is not loaded yet. */
+  /** Place figures; null while they load from the value files. */
   props: Props | null;
   lang: Lang;
   /** Name to show while loading (from the search index). */
   fallbackName?: string;
   /** True when the place's figures could not be read (gave up after retries). */
   unavailable?: boolean;
+  /** Class tolerance (half the value file's step), see layers.classIndex. */
+  tol?: number;
 }
 
 export interface CardModel {
@@ -122,8 +124,8 @@ export function cardModel(inp: CardInput): CardModel {
     base.swatch = base.nodata.kind === "sparse" ? SPARSE_COLOUR : null;
   } else {
     base.value = formatValue(layer, v, lang);
-    base.classLabel = classLabelFor(layer, v, lang);
-    base.swatch = colourFor(scaleFor(layer, level, stats), v);
+    base.classLabel = classLabelFor(layer, v, lang, inp.tol ?? 0);
+    base.swatch = colourFor(scaleFor(layer, level, stats), v, inp.tol ?? 0);
     const s = stats[layer.id]?.[level];
     const p = s ? standing(s.bins, s.counts, v) : null;
     if (p !== null) {

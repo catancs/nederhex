@@ -284,4 +284,37 @@ describe("store", () => {
     }
     expect(f2.calls.length).toBe(2);
   });
+
+  it("hex tiles: built in the worker when there is one, on the main thread otherwise, same bytes", async () => {
+    const { hexTile: encode, prepareHexLevel, tileOf } = await import("./hextiles");
+    const { hexPolygon } = await import("./hexgeom");
+    const [lon, lat] = hexPolygon("h81", 470, -1)[0];
+    const [x, y] = tileOf(lon, lat, 7);
+    const plain = createStore("/", { fetch: fixtureFetch().fetch });
+    const main = new Uint8Array(await plain.hexTile("h81", 7, x, y));
+    expect(main.byteLength).toBeGreaterThan(0);
+    expect(plain.geometryMode()).toBe("main");
+    const geoms = new Map<string, ReturnType<typeof prepareHexLevel>>();
+    const posted: string[] = [];
+    class TileWorker implements WorkerLike {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      postMessage(msg: { id: number; type?: string; level: string; ids: Int16Array; z: number; x: number; y: number }) {
+        posted.push(msg.type ?? "rings");
+        let data: Record<string, unknown>;
+        if (msg.type === "prepare") {
+          geoms.set(msg.level, prepareHexLevel(msg.level, msg.ids));
+          data = { id: msg.id, ok: true };
+        } else data = { id: msg.id, tile: encode(geoms.get(msg.level)!, msg.level, msg.z, msg.x, msg.y).buffer };
+        setTimeout(() => this.onmessage?.({ data } as MessageEvent), 0);
+      }
+      terminate() {}
+    }
+    const viaWorker = createStore("/", { fetch: fixtureFetch().fetch, createWorker: () => new TileWorker() });
+    const a = new Uint8Array(await viaWorker.hexTile("h81", 7, x, y));
+    await viaWorker.hexTile("h81", 7, x + 1, y);
+    expect(viaWorker.geometryMode()).toBe("worker");
+    expect(posted).toEqual(["prepare", "tile", "tile"]); // the level is prepared once
+    expect(Array.from(a)).toEqual(Array.from(main));
+  });
 });
