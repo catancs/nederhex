@@ -159,7 +159,9 @@ site at it. Older hash directories are removed. Inside the hash directory,
   tiles and by `scripts/warm-cdn.mjs`).
 
 Files under a hash directory never change, so they are cached for a year;
-`current.json` is cached for 60 s (`netlify.toml`). After a deploy, warm the
+`current.json` is cached for 60 s (`netlify.toml`). The `.bin` files are
+served as `application/x-binary`, which Netlify brotli-compresses
+(`application/octet-stream` would go out uncompressed). After a deploy, warm the
 CDN edge with `node scripts/warm-cdn.mjs --base <site url>`.
 
 ## Run the site

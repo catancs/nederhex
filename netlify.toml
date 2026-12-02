@@ -41,16 +41,19 @@
   [headers.values]
     Content-Type = "application/x-protobuf"
 
-# Binary id lists, sparse bitsets and value files.
+# Binary id lists, sparse bitsets and value files. application/x-binary, not
+# application/octet-stream: Netlify compresses x-binary (brotli, h1 values
+# 73 KB to 38 KB) and serves octet-stream uncompressed. The site reads the
+# bytes with fetch().arrayBuffer(), which ignores the type.
 [[headers]]
   for = "/data/:version/hex/*"
   [headers.values]
-    Content-Type = "application/octet-stream"
+    Content-Type = "application/x-binary"
 
 [[headers]]
   for = "/data/:version/values/*"
   [headers.values]
-    Content-Type = "application/octet-stream"
+    Content-Type = "application/x-binary"
 
 [[headers]]
   for = "/og-en.png"
