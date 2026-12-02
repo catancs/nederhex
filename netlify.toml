@@ -3,8 +3,12 @@
 # committed; Netlify only runs the Vite build.
 
 [build]
-  command = "cd site && pnpm install && pnpm build"
-  publish = "site/dist"
+  # base: Netlify runs the build in site/ (where package.json, the lockfile
+  # and the pnpm pin live); publish is relative to base. Header paths below
+  # are URL paths of the published site and do not depend on base.
+  base = "site"
+  command = "corepack enable && pnpm install --frozen-lockfile && pnpm build"
+  publish = "dist"
 
 [build.environment]
   NODE_VERSION = "24"
