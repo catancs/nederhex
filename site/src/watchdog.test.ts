@@ -3,7 +3,7 @@ import { startWatchdog } from "./watchdog";
 
 function harness(hidden = false) {
   const timers: { fn: () => void; ms: number; live: boolean }[] = [];
-  const visible = new Set<() => void>();
+  const listeners = new Set<() => void>();
   const page = { hidden };
   let fired = 0;
   const w = startWatchdog({
@@ -15,19 +15,21 @@ function harness(hidden = false) {
       return () => (t.live = false);
     },
     hidden: () => page.hidden,
-    onVisible(fn) {
-      visible.add(fn);
-      return () => visible.delete(fn);
+    onVisibilityChange(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
     },
   });
+  /** Runs every timer still armed. */
   const elapse = () => {
     for (const t of timers.splice(0)) if (t.live) t.fn();
   };
-  const show = () => {
-    page.hidden = false;
-    for (const fn of [...visible]) fn();
+  const setHidden = (h: boolean) => {
+    page.hidden = h;
+    for (const fn of [...listeners]) fn();
   };
-  return { w, timers, visible, page, elapse, show, fired: () => fired };
+  const live = () => timers.filter((t) => t.live).length;
+  return { w, timers, listeners, elapse, setHidden, live, fired: () => fired };
 }
 
 describe("first-paint watchdog", () => {
@@ -36,6 +38,7 @@ describe("first-paint watchdog", () => {
     expect(h.timers[0].ms).toBe(20000);
     h.elapse();
     expect(h.fired()).toBe(1);
+    expect(h.listeners.size).toBe(0);
     h.elapse();
     expect(h.fired()).toBe(1);
   });
@@ -43,28 +46,39 @@ describe("first-paint watchdog", () => {
   it("does nothing once the first paint happened", () => {
     const h = harness();
     h.w.done();
+    expect(h.live()).toBe(0);
+    expect(h.listeners.size).toBe(0);
     h.elapse();
     expect(h.fired()).toBe(0);
   });
 
-  it("waits for a hidden page to show, then gives it the full time again", () => {
+  it("a page opened hidden arms no deadline until it shows", () => {
     const h = harness(true);
-    h.elapse();
-    expect(h.fired()).toBe(0);
-    expect(h.visible.size).toBe(1);
-    h.show();
-    expect(h.visible.size).toBe(0);
-    expect(h.timers.length).toBe(1);
+    expect(h.timers.length).toBe(0);
+    h.setHidden(false);
+    expect(h.live()).toBe(1);
     h.elapse();
     expect(h.fired()).toBe(1);
   });
 
-  it("a first paint while the page waits to show disarms it", () => {
-    const h = harness(true);
+  it("hiding the page stops the deadline, showing it starts a fresh one", () => {
+    const h = harness();
+    const first = h.timers[0];
+    h.setHidden(true);
+    expect(first.live).toBe(false);
+    expect(h.live()).toBe(0);
+    h.setHidden(false);
+    expect(h.live()).toBe(1);
+    expect(h.timers[1].ms).toBe(20000);
     h.elapse();
+    expect(h.fired()).toBe(1);
+  });
+
+  it("a first paint while the page is hidden disarms it", () => {
+    const h = harness(true);
     h.w.done();
-    expect(h.visible.size).toBe(0);
-    h.show();
+    h.setHidden(false);
+    expect(h.timers.length).toBe(0);
     h.elapse();
     expect(h.fired()).toBe(0);
   });

@@ -327,6 +327,7 @@ function showError(err: unknown) {
 // Safety net: every data request has a deadline and failed files are retried a
 // bounded number of times, but whatever still keeps the first screen from
 // drawing ends in the error message, never in a blank map.
+/** Visible time (a hidden tab does not render) before the watchdog gives up on the first paint. */
 const FIRST_PAINT_DEADLINE_MS = 20000;
 const watchdog = startWatchdog({
   ms: FIRST_PAINT_DEADLINE_MS,
@@ -336,12 +337,9 @@ const watchdog = startWatchdog({
     return () => clearTimeout(h);
   },
   hidden: () => document.hidden,
-  onVisible: (fn) => {
-    const on = () => {
-      if (!document.hidden) fn();
-    };
-    document.addEventListener("visibilitychange", on);
-    return () => document.removeEventListener("visibilitychange", on);
+  onVisibilityChange: (fn) => {
+    document.addEventListener("visibilitychange", fn);
+    return () => document.removeEventListener("visibilitychange", fn);
   },
 });
 void nxReady.then(() => watchdog.done());
