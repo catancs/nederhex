@@ -184,3 +184,17 @@ What changed (see `site/src/map.ts`):
 - **Prefetch order.** Two lanes: the other layers of the levels on screen (layer list order), and the active layer at adjacent and other levels. On a switch that waits for a file, the prefetch pauses and its own requests in flight are aborted, so the file gets the whole connection.
 
 Lighthouse TBT is down from 188 to 107 ms but not below 100. The remaining long tasks (70 to 140 ms, "other", in the bundle) sit around the first map frame and also appear on localhost, where they fall after Lighthouse's TTI. On the draft the idle-time prefetch keeps the network busy longer, so TTI moves past them.
+
+## Production after the performance branch (2026-12-02, medians, 4x CPU)
+
+| Metric | Baseline (PMTiles) | Production now |
+|---|---|---|
+| first_hex_ms, Fast 4G | 3893 | 1388 |
+| first_hex_ms, Slow 4G | 15478 | 3538 |
+| zoom drawn / idle, Fast 4G | n/a / 910 | 249 / 532 |
+| switch drawn at z10.2, Fast 4G | 314 (idle) | 240 |
+| switch drawn at z7, Fast 4G | 315 (idle) | 24 |
+| switch drawn at z10.2, Slow 4G | 318 (idle) | 695 (first switch to a layer downloads its file once) |
+| own data before first paint | 228 KB / 7 req | 7.4 KB / 8 req |
+
+Raw runs: `after-prod-2026-12-02.json`.
