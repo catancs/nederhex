@@ -5,6 +5,12 @@ import { HEX_LEVELS } from "./types";
 
 export type { Layer } from "./types";
 
+/**
+ * Layers ranked lowest first on the place card: distances, where less is
+ * the notable end (1st = nearest train station).
+ */
+export const LOW_FIRST: ReadonlySet<string> = new Set(["d_train"]);
+
 /** Colour of the "very few residents" class on the map and in the legend. */
 export const SPARSE_COLOUR = "#dcd9cc";
 

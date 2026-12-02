@@ -416,6 +416,9 @@ button, select { font: inherit; color: inherit; }
 }
 .card-meta, .card-standing { margin: 0; font-size: 13px; color: var(--ink-2); }
 .card-standing { color: var(--ink); }
+.card-rank { display: grid; gap: 1px; }
+.card-rank p { margin: 0; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.card-rank p:first-child { font-weight: 600; color: var(--ink); }
 .card-reason { margin: 0; font-size: 14px; line-height: 1.4; }
 .card-loading { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
 .card-pulse { width: 120px; height: 22px; border-radius: 4px; background: linear-gradient(90deg, var(--paper), var(--rule), var(--paper)); background-size: 200% 100%; animation: pulse 1.2s linear infinite; }
@@ -731,6 +734,7 @@ button, select { font: inherit; color: inherit; }
   .panel[data-sheet="collapsed"] .card-reason,
   .panel[data-sheet="collapsed"] .card-meta,
   .panel[data-sheet="collapsed"] .card-standing,
+  .panel[data-sheet="collapsed"] .card-rank p + p,
   .panel[data-sheet="collapsed"] .card-kind,
   .panel[data-sheet="collapsed"] .lg-heading,
   .panel[data-sheet="collapsed"] .lg-readout,

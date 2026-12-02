@@ -7,7 +7,7 @@ import { label, setLang, t } from "./i18n";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
-import { loadPlace, placeLayers, placeProps } from "./place";
+import { loadPlace, placeLayers, placeProps, rankInputFor } from "./place";
 import { loadWithRetry } from "./placeLoad";
 import type { Names } from "./data/store";
 import { loadSearch } from "./searchData";
@@ -281,8 +281,14 @@ async function boot(root: HTMLElement) {
       dataListeners.add(fn);
       return () => dataListeners.delete(fn);
     },
+    rankInput: (level, id, layer) => rankInputFor(data, names, layer, level, id, store.get().lang),
     sheet,
   };
+  // the selected place's rank waits for the active layer's whole value file at its level
+  data.onValues((level, layerId) => {
+    const v = store.get();
+    if (v.selected?.level === level && v.layer === layerId) for (const fn of dataListeners) fn();
+  });
   mountPanel(app, () => loadSearch(searchUrl));
 
   /* After the first frame: share button and first-visit hint -------------- */
