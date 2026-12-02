@@ -9,7 +9,7 @@ importers:
   .:
     dependencies:
       maplibre-gl:
-        specifier: ^5.24.1
+        specifier: 5.24.1
         version: 5.24.1
     devDependencies:
       '@mapbox/vector-tile':

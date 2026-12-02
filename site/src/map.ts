@@ -3,6 +3,7 @@ import { BANDS, crossfadeOpacity, hexLayerZoom, levelAt, outlineAt } from "./ban
 import { MAX_BOUNDS, NL_FIT } from "./bounds";
 import { LatestOnly, type Index, type Store as DataStore } from "./data/store";
 import { edgeColour, fillColour, nodataOpacity, rangeOpacity, sparseApplies, sparseColour } from "./layers";
+import { createAdminTiles } from "./adminTiles";
 import { placeProps, type Props } from "./place";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
@@ -51,6 +52,8 @@ export interface MapController {
   ready: Promise<void>;
   /** Resolves at the first frame that draws our data (hexes, or areas in areas mode). */
   firstPaint: Promise<void>;
+  /** Re-set the colour scales of applied levels (statistics arrived late). */
+  restyle(): void;
 }
 
 const id = {
@@ -77,8 +80,7 @@ function labelExpression(lang: string): ExpressionSpecification {
 
 // Registered once; the handlers read the current app's store.
 let protocolStore: DataStore | null = null;
-let protocolIndex: Index | null = null;
-let adminTiles: Promise<Set<string>> | null = null;
+let adminTiles: ReturnType<typeof createAdminTiles> | null = null;
 
 function registerProtocols(store: DataStore, index: Index) {
   if (!protocolStore) {
@@ -88,31 +90,15 @@ function registerProtocols(store: DataStore, index: Index) {
       if (!m || !protocolStore) return { data: new ArrayBuffer(0) };
       return { data: await protocolStore.hexTile(m[1], +m[2], +m[3], +m[4]) };
     });
-    // admin tiles are static files; tiles over sea or outside a level's zooms were never
-    // written, so ask only for listed ones (no 404s in the console)
+    // admin tiles: static files, only listed ones requested (see adminTiles.ts)
     maplibregl.addProtocol("nxadm", async (params, abort) => {
       const m = /^nxadm:\/\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
-      if (!m || !protocolStore || !protocolIndex || !adminTiles) return { data: new ArrayBuffer(0) };
-      const path = protocolIndex.tiles.url.replace("{z}", m[1]).replace("{x}", m[2]).replace("{y}", m[3]);
-      if (!(await adminTiles).has(path)) return { data: new ArrayBuffer(0) };
-      const res = await fetch(protocolStore.url(path), { signal: abort.signal });
-      if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-      return { data: await res.arrayBuffer() };
+      if (!m || !adminTiles) return { data: new ArrayBuffer(0) };
+      return { data: await adminTiles.load(+m[1], +m[2], +m[3], abort.signal) };
     });
   }
   protocolStore = store;
-  protocolIndex = index;
-}
-
-function loadAdminTileList(store: DataStore): Promise<Set<string>> {
-  adminTiles ??= fetch(store.url("files.txt"))
-    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`files.txt: HTTP ${r.status}`))))
-    .then((text) => new Set(text.split("\n").filter((l) => l.startsWith("tiles/"))))
-    .catch((err) => {
-      adminTiles = null; // retry on the next tile
-      throw err;
-    });
-  return adminTiles;
+  adminTiles = createAdminTiles({ url: (p) => store.url(p), template: index.tiles.url });
 }
 
 /* Map ------------------------------------------------------------------------ */
@@ -261,7 +247,6 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   function addAdmin() {
     if (adminAdded || !loaded) return;
     adminAdded = true;
-    void loadAdminTileList(store).catch(() => undefined);
     const t = index.tiles;
     map.addSource(ADMIN_SOURCE, {
       type: "vector",
@@ -332,6 +317,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
    * colours. Written as k = -1 per place, not with removeFeatureState: after a
    * whole-layer removal MapLibre (5.24) also drops falsy props set in the same
    * frame (`if (!newState[prop])`), which would erase k = 0 of the next layer.
+   * maplibre-gl is pinned for this: re-check SourceFeatureState.updateState on upgrade.
    */
   function clearStates(level: LevelId) {
     if (applied[level] === "") return;
@@ -355,8 +341,17 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (level === levelAt(modeOf(current), map.getZoom())) performance.mark("nx-layer-applied");
         checkFirstPaint();
       })
-      .catch(() => undefined); // a failed file: the level stays empty; the next sync retries
+      .catch(() => {
+        // a failed file: the level stays empty; retry shortly (also unblocks the first paint)
+        setTimeout(sync, 2000);
+      });
   }
+
+  /** Whether a level's values, sparse flags and stats for a layer are all in memory. */
+  const valuesIn = (l: LevelId, layer: Layer) =>
+    store.valueAt(l, layer.id, 0) !== undefined &&
+    (!sparseApplies(layer, l) || store.sparseAt(l, 0) !== undefined) &&
+    !!deps.stats[layer.id];
 
   /**
    * Bring each drawn level's feature state to the active layer: at once where
@@ -369,7 +364,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     const z = map.getZoom();
     for (const l of drawnLevels(current)) {
       if (applied[l] === layer.id || !hasSource(l)) continue;
-      if (onScreen(l, z) && applied[l]) clearStates(l);
+      // clear only when the new values must still load (with them in memory the apply below is immediate)
+      if (onScreen(l, z) && applied[l] && !valuesIn(l, layer)) clearStates(l);
       if (near(l, z) || store.valueAt(l, layer.id, 0) !== undefined) showLayerAt(l, layer);
     }
     // the next hex level's polygons are prepared in the worker before its band is reached
@@ -471,7 +467,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   };
 
   /** The place under a point: level, index and string id (hex `{level}_{q}_{r}`, CBS code for areas). */
-  function hit(point: maplibregl.PointLike): { level: LevelId; i: number; id: string } | null {
+  /** null: nothing there; undefined: a place whose values are not loaded yet. */
+  function hit(point: maplibregl.PointLike): { level: LevelId; i: number; id: string } | null | undefined {
     const layers = fillLayerIds();
     if (!layers.length) return null;
     const f: MapGeoJSONFeature | undefined = map.queryRenderedFeatures(point, { layers })[0];
@@ -479,7 +476,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     const level = f.sourceLayer as LevelId;
     const i = Number(f.id);
     if (isHex(level)) {
-      if (!store.stateAt(level, layerOf(current), i)) return null; // values not in yet: nothing drawn there
+      if (!store.stateAt(level, layerOf(current), i)) return undefined; // values not in yet
       const hexId = store.idAt(level, i);
       return hexId ? { level, i, id: hexId } : null;
     }
@@ -515,6 +512,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   });
   map.on("click", (e) => {
     const h = hit(e.point);
+    if (h === undefined) return; // a place whose figures are not loaded yet: keep the current selection
     if (!h) return deps.onSelect(null);
     deps.onSelect({ level: h.level, id: h.id, props: propsOf(h) });
   });
@@ -576,6 +574,14 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     ready,
     firstPaint,
     visibleLevel: () => levelAt(modeOf(current), map.getZoom()),
+    restyle() {
+      const layer = layerOf(current);
+      for (const l of ALL_LEVELS) {
+        if (applied[l] === layer.id && map.getLayer(id.fill(l))) {
+          map.setPaintProperty(id.fill(l), "fill-color", fillColour(layer, l, deps.stats, tol(l, layer.id)));
+        }
+      }
+    },
     highlightRange(range) {
       const layer = layerOf(current);
       const lvl = levelAt(modeOf(current), map.getZoom());

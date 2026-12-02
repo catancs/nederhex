@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { levelAt } from "./src/bands";
+import { DEFAULT_LAYER, DEFAULT_ZOOM } from "./src/urlstate";
 
 // `pnpm dev:fixture` serves the synthetic dev fixture (site/fixture/public,
 // written by `pnpm fixture`) instead of the real outputs in site/public/data.
@@ -40,9 +42,12 @@ function dataPreloads(publicDir: string): string {
   const cur = resolve(publicDir, "data/current.json");
   if (!existsSync(cur)) return "";
   const { base } = JSON.parse(readFileSync(cur, "utf8")) as { base: string };
+  // the app's defaults: the opening layer and the hex level of the opening zoom
+  const L = DEFAULT_LAYER;
+  const H = levelAt("hexes", DEFAULT_ZOOM);
   const files = [
     "data/current.json",
-    ...["index.json", "layers.json", "stats/density.json", "hex/h81.ids.bin", "hex/h81.sparse.bin", "values/h81/density.bin"].map(
+    ...["index.json", "layers.json", `stats/${L}.json`, `hex/${H}.ids.bin`, `hex/${H}.sparse.bin`, `values/${H}/${L}.bin`].map(
       (f) => `${base}${f}`,
     ),
   ].filter((f) => existsSync(resolve(publicDir, f)));

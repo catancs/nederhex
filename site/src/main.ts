@@ -7,7 +7,8 @@ import { label, setLang, t } from "./i18n";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
-import { loadPlace } from "./place";
+import { loadPlace, placeLayers, placeProps } from "./place";
+import type { Names } from "./data/store";
 import { loadSearch } from "./searchData";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import { ADMIN_LEVELS, type LayersFile, type LevelId, type Stats } from "./types";
@@ -53,9 +54,9 @@ async function boot(root: HTMLElement) {
     if (!p) {
       const path = index.stats ? index.stats.replace("{layer}", layerId) : "stats.json";
       p = fetch(data.url(path))
-        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${path}: HTTP ${r.status}`))))
         .then((j: unknown) => {
-          if (!j || typeof j !== "object") return;
+          if (!j || typeof j !== "object") throw new Error(`${path}: not an object`);
           if (index.stats) stats[layerId] = j as Stats[string];
           else Object.assign(stats, j);
           for (const fn of dataListeners) fn();
@@ -150,6 +151,17 @@ async function boot(root: HTMLElement) {
   // a place whose files fail after bounded retries shows "zoom in" instead of
   // spinning.
   const TRIES = 3;
+  /** names.json once a place has loaded it (it is only fetched for a selection or an area hover). */
+  let names: Names | null = null;
+  /** A place's props when its ids, card values, sparse flags and names are all in memory, else null. */
+  function placeNow(level: string, id: string, layer: string): Props | null {
+    if (!names) return null;
+    const i = data.indexOf(level, id);
+    if (i < 0) return null;
+    if (placeLayers(index, level, layer).some((l) => data.valueAt(level, l, i) === undefined)) return null;
+    if (index.levels[level]?.sparse && data.sparseAt(level, i) === undefined) return null;
+    return placeProps(data, contract, names, level, i, id);
+  }
   let selGen = 0;
   function emit(s: Selection) {
     for (const fn of selectListeners) fn(s);
@@ -163,11 +175,27 @@ async function boot(root: HTMLElement) {
     if (lastProps && lastProps.id === sel.id && lastProps.level === sel.level && lastProps.layer === layer) {
       return emit({ level, id: sel.id, props: lastProps.props });
     }
-    emit({ level, id: sel.id, props: null });
+    // everything already in memory (a click once names.json is in): show the place at once
+    const now = placeNow(sel.level, sel.id, layer);
+    if (now) {
+      lastProps = { level: sel.level, id: sel.id, layer, props: now };
+      return emit({ level, id: sel.id, props: now });
+    }
+    let shownLoading = false;
     for (let attempt = 1; attempt <= TRIES; attempt++) {
       let props: Props | null;
       try {
-        props = await loadPlace(data, contract, sel.level, sel.id, layer);
+        const p = loadPlace(data, contract, sel.level, sel.id, layer);
+        // a place whose files are in resolves at once: no loading flash on the card
+        if (!shownLoading) {
+          const quick = await Promise.race([p.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), 60))]);
+          if (gen !== selGen) return;
+          if (!quick) {
+            shownLoading = true;
+            emit({ level, id: sel.id, props: null });
+          }
+        }
+        props = await p;
       } catch {
         // a file failed to load: pause, then retry a bounded number of times
         if (gen !== selGen) return;
@@ -183,6 +211,8 @@ async function boot(root: HTMLElement) {
         return;
       }
       lastProps = { level: sel.level, id: sel.id, layer, props };
+      names ??= await data.names().catch(() => null);
+      if (gen !== selGen) return;
       return emit({ level, id: sel.id, props });
     }
   }
@@ -251,7 +281,10 @@ async function boot(root: HTMLElement) {
     sheet,
   };
   mountPanel(app, () => loadSearch(searchUrl));
-  dataListeners.add(() => render(store.get()));
+  dataListeners.add(() => {
+    render(store.get());
+    map.restyle(); // a layer painted before its statistics arrived gets its real scale
+  });
 
   await map.ready;
   root.removeAttribute("aria-busy");
