@@ -63,6 +63,59 @@ describe("admin tiles", () => {
     expect(f.calls.some((u) => u.endsWith("tiles/9/2/2.pbf"))).toBe(false);
   });
 
+  it("a files.txt that never answers times out and tiles load directly, like on a failure", async () => {
+    let now = 0;
+    const calls: string[] = [];
+    let aborted = 0;
+    const fn = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const u = String(input);
+      calls.push(u);
+      if (u.endsWith("files.txt")) {
+        // the first request hangs (until aborted), the next one answers
+        if (calls.filter((c) => c.endsWith("files.txt")).length === 1) {
+          return new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => {
+              aborted++;
+              reject(new DOMException("aborted", "AbortError"));
+            }),
+          );
+        }
+        return Promise.resolve(new Response("tiles/9/1/2.pbf\n"));
+      }
+      return Promise.resolve(u.endsWith("tiles/9/1/2.pbf") ? new Response("a") : new Response("not found", { status: 404 }));
+    };
+    const t = createAdminTiles({ fetch: fn as typeof fetch, url, template: TEMPLATE, now: () => now, backoffMs: 1000, timeoutMs: 20 });
+    // the tile waits for the list only until the deadline, then is fetched directly
+    expect(text(await t.load(9, 1, 2))).toBe("a");
+    expect(aborted).toBe(1);
+    expect(calls.some((u) => u.endsWith("tiles/9/1/2.pbf"))).toBe(true);
+    // the timed-out list is retried after the backoff, like a failed one
+    now = 1500;
+    await t.load(9, 1, 2);
+    expect(calls.filter((u) => u.endsWith("files.txt")).length).toBe(2);
+    const before = calls.length;
+    expect((await t.load(9, 7, 7)).byteLength).toBe(0);
+    expect(calls.length).toBe(before);
+  });
+
+  it("a files.txt whose body stalls also times out", async () => {
+    const stalledBody = () =>
+      new Response(new ReadableStream({ start() {} }));
+    const fn = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const u = String(input);
+      if (u.endsWith("files.txt")) {
+        const res = stalledBody();
+        // a real fetch errors the body when its signal aborts
+        const text = () =>
+          new Promise<string>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+        return Promise.resolve(Object.assign(res, { text }));
+      }
+      return Promise.resolve(new Response("a"));
+    };
+    const t = createAdminTiles({ fetch: fn as typeof fetch, url, template: TEMPLATE, timeoutMs: 20 });
+    expect(text(await t.load(9, 1, 2))).toBe("a");
+  });
+
   it("server errors other than 404 still fail the tile", async () => {
     const t = createAdminTiles({
       fetch: (async (u: string) => (String(u).endsWith("files.txt") ? new Response("x", { status: 500 }) : new Response("x", { status: 502 }))) as unknown as typeof fetch,

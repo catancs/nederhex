@@ -4,8 +4,9 @@
  * so with the version's files.txt in hand only listed tiles are requested
  * (no 404s in the console). files.txt is a convenience, not a dependency:
  * while it is unavailable (one shared request, retried with backoff on later
- * tiles, given up after `maxTries`) tiles are fetched directly and a 404
- * counts as an empty tile, so areas never go blank.
+ * tiles, given up after `maxTries`; a request that has not answered after
+ * `timeoutMs` counts as failed) tiles are fetched directly and a 404 counts
+ * as an empty tile, so areas never go blank.
  */
 export interface AdminTilesOptions {
   fetch?: typeof fetch;
@@ -16,6 +17,8 @@ export interface AdminTilesOptions {
   now?: () => number;
   backoffMs?: number;
   maxTries?: number;
+  /** files.txt that has not answered (body included) after this many ms is aborted and counts as failed. Default 10000. */
+  timeoutMs?: number;
 }
 
 export function createAdminTiles(opts: AdminTilesOptions) {
@@ -23,6 +26,7 @@ export function createAdminTiles(opts: AdminTilesOptions) {
   const now = opts.now ?? (() => Date.now());
   const backoff = opts.backoffMs ?? 2000;
   const maxTries = opts.maxTries ?? 3;
+  const timeoutMs = opts.timeoutMs ?? 10000;
   let list: Promise<Set<string> | null> | null = null;
   let tries = 0;
   let retryAt = 0;
@@ -32,9 +36,12 @@ export function createAdminTiles(opts: AdminTilesOptions) {
     if (list) return list;
     if (tries >= maxTries || now() < retryAt) return Promise.resolve(null);
     tries++;
-    const p: Promise<Set<string> | null> = doFetch(opts.url("files.txt"))
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    const p: Promise<Set<string> | null> = doFetch(opts.url("files.txt"), { signal: ac.signal })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`files.txt: HTTP ${r.status}`))))
       .then((text) => new Set(text.split("\n").filter((l) => l.startsWith("tiles/"))))
+      .finally(() => clearTimeout(timer))
       .catch(() => {
         // forget the failure: a later tile retries after the backoff (doubling per try)
         if (list === p) list = null;
