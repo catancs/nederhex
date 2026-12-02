@@ -3,7 +3,8 @@ import type { Store } from "./state";
 import type { Slots } from "./ui/shell";
 import type { Layer, LayersFile, LevelId, Stats } from "./types";
 
-export type Selection = { level: LevelId; id: string; props: Props | null } | null;
+/** `unavailable`: the figures could not be read after bounded retries (card asks to zoom in). */
+export type Selection = { level: LevelId; id: string; props: Props | null; unavailable?: boolean } | null;
 
 /**
  * Everything the panel (Task 11) needs, handed to `mountPanel(app)` once the

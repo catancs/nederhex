@@ -40,6 +40,10 @@ describe("card", () => {
     const loading = cardModel({ contract, stats: {}, layer: layer("density"), level: "gm", id: "GM0344", props: null, lang: "en", fallbackName: "Utrecht" });
     expect(loading.loading).toBe(true);
     expect(loading.title).toBe("Utrecht");
+    const gaveUp = cardModel({ contract, stats: {}, layer: layer("density"), level: "gm", id: "GM0344", props: null, lang: "en", fallbackName: "Utrecht", unavailable: true });
+    expect(gaveUp.loading).toBe(false);
+    expect(gaveUp.unavailable).toBe(true);
+    expect(gaveUp.title).toBe("Utrecht");
   });
 
   it("Leefbaarometer shows the official class next to the score", () => {

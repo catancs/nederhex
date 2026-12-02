@@ -1,7 +1,7 @@
 import { openSync, readSync, existsSync, readFileSync } from "node:fs";
 import { PMTiles } from "pmtiles";
 import { describe, expect, it } from "vitest";
-import { hexCentre, lookupFeature } from "./featureLookup";
+import { hexCentre, LookupAttempts, lookupFeature } from "./featureLookup";
 
 // pyproj EPSG:3035 -> EPSG:4326 of pipeline hexgrid.centers for these ids
 const CENTRES: [string, number, number][] = [
@@ -49,5 +49,25 @@ describe("featureLookup", () => {
       expect(hex?.id, id).toBe(id);
     }
     expect(await lookupFeature(get, "gm", "GM9999", bbox("GM0796"))).toBeNull();
+  });
+});
+
+describe("LookupAttempts", () => {
+  it("allows a bounded number of attempts per place, one at a time", () => {
+    const a = new LookupAttempts(3);
+    expect(a.begin("gm/GM1")).toBe(true);
+    expect(a.begin("gm/GM1")).toBe(false); // one in flight
+    a.fail("gm/GM1");
+    expect(a.exhausted("gm/GM1")).toBe(false);
+    expect(a.begin("gm/GM1")).toBe(true);
+    a.fail("gm/GM1");
+    expect(a.begin("gm/GM1")).toBe(true);
+    a.fail("gm/GM1");
+    expect(a.exhausted("gm/GM1")).toBe(true);
+    expect(a.begin("gm/GM1")).toBe(false);
+    // another place starts fresh
+    expect(a.begin("h1/h1_1_2")).toBe(true);
+    a.done("h1/h1_1_2");
+    expect(a.begin("h1/h1_1_2")).toBe(false);
   });
 });

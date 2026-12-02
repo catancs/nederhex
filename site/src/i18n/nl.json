@@ -37,6 +37,7 @@
   "attr.boundaries": "Grenzen: CBS, Kadaster",
   "card.hint": "Kies een hexagon of gebied op de kaart om de cijfers te zien.",
   "card.loading": "Cijfers laden",
+  "card.unavailable": "Cijfers niet beschikbaar op dit zoomniveau; zoom in op de plek.",
   "card.clear": "Selectie wissen",
   "card.mostly_in": "Grotendeels in {place}",
   "card.related": "Meer over deze plek",

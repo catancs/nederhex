@@ -50,10 +50,14 @@ export interface CardInput {
   lang: Lang;
   /** Name to show while loading (from the search index). */
   fallbackName?: string;
+  /** True when the place's figures could not be read (gave up after retries). */
+  unavailable?: boolean;
 }
 
 export interface CardModel {
   loading: boolean;
+  /** Figures could not be loaded; the card asks to zoom in instead of spinning. */
+  unavailable: boolean;
   title: string;
   kind: string;
   parents: string;
@@ -85,7 +89,8 @@ export function cardModel(inp: CardInput): CardModel {
     lang,
   );
   const base: CardModel = {
-    loading: props === null,
+    loading: props === null && !inp.unavailable,
+    unavailable: props === null && !!inp.unavailable,
     title: inp.fallbackName ?? (isHex ? kind : inp.id),
     // a hex title already says "Hexagon of 1 km²"; the line above gives the place
     kind: isHex ? "" : kind,
@@ -178,7 +183,9 @@ export function createCard(onClear: () => void) {
     );
 
     const parts: Node[] = [head];
-    if (m.loading) {
+    if (m.unavailable) {
+      parts.push(h("p", { class: "card-reason" }, t("card.unavailable")));
+    } else if (m.loading) {
       parts.push(h("p", { class: "card-loading" }, h("span", { class: "card-pulse", "aria-hidden": "true" }), t("card.loading")));
     } else if (m.value !== null) {
       const sw = h("i", { class: "card-swatch", "aria-hidden": "true" });

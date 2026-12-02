@@ -129,3 +129,32 @@ export async function lookupFeature(
   }
   return null;
 }
+
+/**
+ * Bounded retries for off-screen lookups: at most `max` attempts per place,
+ * one in flight at a time. After the last failure the caller shows a neutral
+ * "zoom in" state instead of an endless spinner.
+ */
+export class LookupAttempts {
+  private tries = new Map<string, number>();
+  private busy = new Set<string>();
+  private ok = new Set<string>();
+  constructor(private readonly max = 3) {}
+  /** True (and counts an attempt) when another attempt may start now. */
+  begin(key: string): boolean {
+    if (this.busy.has(key) || this.ok.has(key) || this.exhausted(key)) return false;
+    this.busy.add(key);
+    this.tries.set(key, (this.tries.get(key) ?? 0) + 1);
+    return true;
+  }
+  fail(key: string): void {
+    this.busy.delete(key);
+  }
+  done(key: string): void {
+    this.busy.delete(key);
+    this.ok.add(key);
+  }
+  exhausted(key: string): boolean {
+    return !this.busy.has(key) && (this.tries.get(key) ?? 0) >= this.max;
+  }
+}

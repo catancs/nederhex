@@ -37,6 +37,7 @@
   "attr.boundaries": "Boundaries: CBS, Kadaster",
   "card.hint": "Pick a hexagon or area on the map to see its numbers.",
   "card.loading": "Loading figures",
+  "card.unavailable": "Figures not available at this zoom; zoom in to the place.",
   "card.clear": "Clear selection",
   "card.mostly_in": "Mostly in {place}",
   "card.related": "More about this place",

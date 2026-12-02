@@ -7,6 +7,7 @@ import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
 import { dropUnknownSelection, loadSearch } from "./searchData";
+import { LookupAttempts } from "./featureLookup";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import type { LevelId } from "./types";
 import { createAttribution } from "./ui/attribution";
@@ -88,13 +89,14 @@ async function boot(root: HTMLElement) {
     tooltip.show(null, layer); // a hover label from the previous layer would be stale
   }
 
-  function emitSelect(view: View) {
+  function emitSelect(view: View, unavailable = false) {
     const sel = view.selected;
     const s: Selection = sel
       ? {
           level: sel.level as LevelId,
           id: sel.id,
           props: lastProps && lastProps.id === sel.id ? lastProps.props : map.selectedProperties(),
+          unavailable,
         }
       : null;
     pendingProps = !!s && s.props === null;
@@ -126,21 +128,37 @@ async function boot(root: HTMLElement) {
   // is never dropped just because its tile is not loaded.
   // If the place is off screen (a shared link positioned elsewhere, or a
   // zoom where its level is not drawn), read it from the archive instead.
-  let lookedUp = "";
+  // Bounded retries: on failure, retry after a pause (and on the next idle);
+  // after the last attempt the card says "zoom in" instead of spinning. It
+  // still fills in if the place's tile loads later (idle handler below).
+  const attempts = new LookupAttempts(3);
   async function lookupPending() {
     const sel = store.get().selected;
     if (!sel) return;
     const key = `${sel.level}/${sel.id}`;
-    if (key === lookedUp) return;
-    lookedUp = key;
-    let bbox: [number, number, number, number] | null = null;
-    if (!sel.level.startsWith("h")) bbox = (await loadSearch(SEARCH_URL))?.find((e) => e.id === sel.id)?.bbox ?? null;
-    const props = await map.lookup(sel.level, sel.id, bbox);
+    if (!attempts.begin(key)) return;
+    let props: Props | null = null;
+    try {
+      let bbox: [number, number, number, number] | null = null;
+      if (!sel.level.startsWith("h")) bbox = (await loadSearch(SEARCH_URL))?.find((e) => e.id === sel.id)?.bbox ?? null;
+      props = await map.lookup(sel.level, sel.id, bbox);
+    } catch {
+      props = null;
+    }
     const cur = store.get().selected;
-    if (!props || !pendingProps || cur?.id !== sel.id || cur.level !== sel.level) return;
-    lastProps = { level: sel.level, id: sel.id, props };
-    pendingProps = false;
-    emitSelect(store.get());
+    const still = !!cur && cur.id === sel.id && cur.level === sel.level && pendingProps;
+    if (props) attempts.done(key);
+    else attempts.fail(key);
+    if (!still) return;
+    if (props) {
+      lastProps = { level: sel.level, id: sel.id, props };
+      pendingProps = false;
+      emitSelect(store.get());
+    } else if (attempts.exhausted(key)) {
+      emitSelect(store.get(), true); // pendingProps stays true: a later idle can still fill it in
+    } else {
+      setTimeout(() => void lookupPending(), 1500);
+    }
   }
 
   map.map.on("idle", () => {
