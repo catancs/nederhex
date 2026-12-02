@@ -25,6 +25,51 @@ def test_stats_percentiles():
     assert "top" not in s
 
 
+def test_stats_keep_sparse_hexes_for_non_cbs_layers():
+    # Land use is measured in sparse hexes too, so they stay in the stats.
+    df = pd.DataFrame({"lu_nature": np.arange(101, dtype=float), "sparse": [False] * 101})
+    df.loc[len(df)] = {"lu_nature": 95.0, "sparse": True}
+    s = export.layer_stats(df, "lu_nature", "h1", nl=16.0, source="cbs_bbg")
+    assert sum(s["counts"]) == 102
+    assert s["sparse_count"] == 1
+    # The same frame as a CBS grid layer drops the sparse hex.
+    s_cbs = export.layer_stats(df, "lu_nature", "h1", nl=16.0, source="cbs")
+    assert sum(s_cbs["counts"]) == 101
+
+
+def test_build_stats_uses_layer_source_for_sparse():
+    h1 = pd.DataFrame({
+        "pop": [10.0, 20.0, 30.0, np.nan],
+        "elev_med": [1.0, 2.0, 3.0, 4.0],
+        "sparse": [False, False, False, True],
+        "land_km2": [1.0] * 4,
+        "elev_valid": [1.0] * 4,
+    })
+    layers = [
+        {"id": "pop", "field": "pop", "levels": ["h1"], "source": "cbs"},
+        {"id": "elev_med", "field": "elev_med", "levels": ["h1"], "source": "ahn"},
+    ]
+    out = export.build_stats({"h1": h1}, layers)
+    assert sum(out["pop"]["h1"]["counts"]) == 3
+    assert sum(out["elev_med"]["h1"]["counts"]) == 4
+
+
+def test_extremes_omit_bottom_when_minimum_is_tied():
+    gm = pd.DataFrame({
+        "id": [f"GM000{i}" for i in range(1, 7)],
+        "name": list("ABCDEF"),
+        "pop": [20000.0] * 6,
+        "p_below_nap": [0.0, 0.0, 0.0, 0.0, 40.0, 90.0],
+    })
+    top, bottom = export.extremes(gm, "p_below_nap")
+    assert [t["id"] for t in top] == ["GM0006", "GM0005", "GM0001"]
+    assert bottom == []
+    # Exactly n at the minimum is not arbitrary: keep the list.
+    gm.loc[0, "p_below_nap"] = 5.0
+    _, bottom = export.extremes(gm, "p_below_nap")
+    assert [b["id"] for b in bottom] == ["GM0002", "GM0003", "GM0004"]
+
+
 def test_stats_extremes_pop_threshold():
     gm = pd.DataFrame({
         "id": ["GM0001", "GM0002", "GM0003", "GM0004", "GM0005"],

@@ -131,20 +131,29 @@ def _r(x, nd: int = 3):
 
 # ---------------------------------------------------------------- stats
 
-def _values(df: pd.DataFrame, field: str, level: str) -> pd.Series:
+def _sparse_applies(source: str, level: str) -> bool:
+    """Sparse hexes have no value for CBS grid layers only (the site's
+    `sparseApplies`); elevation, land use and the Leefbaarometer are still
+    measured there and stay in the stats."""
+    return level in config.LEVELS_HEX and source == "cbs"
+
+
+def _values(df: pd.DataFrame, field: str, level: str, source: str = "cbs") -> pd.Series:
     v = pd.to_numeric(df[field], errors="coerce")
-    if level in config.LEVELS_HEX and "sparse" in df.columns:
+    if _sparse_applies(source, level) and "sparse" in df.columns:
         v = v[~df["sparse"].fillna(False).astype(bool)]
     return v.dropna()
 
 
-def layer_stats(df: pd.DataFrame, field: str, level: str, nl: float | None) -> dict:
+def layer_stats(df: pd.DataFrame, field: str, level: str, nl: float | None,
+                source: str = "cbs") -> dict:
     """p2/p98 stretch, clamped 30-bin histogram, extremes at gm.
 
-    Sparse hexes are excluded from both the stretch and the histogram so the
-    two share one domain.
+    For CBS layers (`source == "cbs"`) sparse hexes are excluded from both
+    the stretch and the histogram so the two share one domain; other sources
+    keep them, since the map draws their real value.
     """
-    v = _values(df, field, level).to_numpy(dtype=float)
+    v = _values(df, field, level, source).to_numpy(dtype=float)
     out: dict = {"p2": None, "p98": None, "nl": _r(nl), "bins": [], "counts": []}
     if len(v):
         lo, hi = (float(x) for x in np.percentile(v, [2, 98]))
@@ -173,6 +182,11 @@ def extremes(gm: pd.DataFrame, field: str, n: int = EXTREMES_N) -> tuple[list, l
 
     top = ok.sort_values(field, ascending=False, kind="stable").head(n)
     bottom = ok.sort_values(field, ascending=True, kind="stable").head(n)
+    # More than n places tied at the minimum: any n of them would be an
+    # arbitrary pick (e.g. many gemeenten at 0% below NAP), so omit the list.
+    shown = ok[field].map(lambda x: _r(x, 0 if nd is None else nd))
+    if len(ok) and (shown == shown.min()).sum() > n:
+        bottom = ok.iloc[0:0]
     return rows(top), rows(bottom)
 
 
@@ -228,7 +242,8 @@ def build_stats(levels: dict[str, pd.DataFrame], layers: list[dict]) -> dict:
         per = {}
         for level in layer["levels"]:
             if level in levels and f in levels[level].columns:
-                per[level] = layer_stats(levels[level], f, level, national(f, level, levels))
+                per[level] = layer_stats(levels[level], f, level, national(f, level, levels),
+                                         layer["source"])
         out[layer["id"]] = per
     return out
 

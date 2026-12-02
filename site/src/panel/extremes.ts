@@ -5,7 +5,9 @@ import { h } from "../ui/dom";
 
 /**
  * Highest and lowest three gemeenten (10,000+ residents) for the current
- * layer, from stats.json. Each row selects that gemeente.
+ * layer, from stats.json. Each row selects that gemeente. The export leaves
+ * `bottom` empty when more than three places tie at the minimum (any three
+ * would be arbitrary), and the Lowest column is then omitted.
  */
 export function createExtremes(onPick: (e: Extreme) => void) {
   const el = h("section", { class: "extremes" });
@@ -38,8 +40,8 @@ export function createExtremes(onPick: (e: Extreme) => void) {
       h(
         "div",
         { class: "ex-cols" },
-        list(t("extremes.top"), top, layer, "is-top"),
-        list(t("extremes.bottom"), bottom, layer, "is-bottom"),
+        ...(top.length ? [list(t("extremes.top"), top, layer, "is-top")] : []),
+        ...(bottom.length ? [list(t("extremes.bottom"), bottom, layer, "is-bottom")] : []),
       ),
     );
   }
