@@ -468,7 +468,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (level === levelAt(modeOf(current), map.getZoom())) performance.mark("nx-layer-applied");
         checkFirstPaint();
       })
-      .then(() => retry.succeeded(key))
+      // a superseded run resolves false, also when its load failed: only an applied load resets the count
+      .then((ok) => {
+        if (ok) retry.succeeded(key);
+      })
       .catch(() => {
         // never leave the old layer's colours (dimmed) under the new legend while retrying
         if (layerOf(current).id === layer.id && applied[level] !== layer.id) {
