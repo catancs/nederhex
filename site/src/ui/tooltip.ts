@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { formatValue } from "../format";
+import { sparseApplies } from "../layers";
 import type { Props } from "../map";
 import type { Layer, LayersFile, LevelId } from "../types";
 import { h } from "./dom";
@@ -22,7 +23,8 @@ export function createTooltip(contract: LayersFile) {
         ? t("tip.hex", { km: String(def.area_km2 ?? "") })
         : `${String(name ?? hit.props.id)}`;
     const v = hit.props[layer.field];
-    value.textContent = typeof v === "number" ? formatValue(layer, v) : t("legend.nodata");
+    const sparse = typeof v !== "number" && hit.props.sparse === true && sparseApplies(layer, hit.level);
+    value.textContent = typeof v === "number" ? formatValue(layer, v) : t(sparse ? "sparse.title" : "legend.nodata");
     value.classList.toggle("is-nodata", typeof v !== "number");
     el.hidden = false;
     el.style.transform = `translate(${Math.round(hit.point.x + 14)}px, ${Math.round(hit.point.y + 14)}px)`;

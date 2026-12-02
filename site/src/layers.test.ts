@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import contract from "../../layers.json";
+import contract from "./test-fixtures/layers-v1.json";
+import v2 from "./test-fixtures/layers-v2.json";
 import { colourFor, fillExpression, scaleFor } from "./layers";
 import { levelAt } from "./bands";
 import type { Layer, LayersFile, Stats } from "./types";
@@ -36,8 +37,17 @@ describe("layers", () => {
   });
 
   it("fixed layer without breaks (lbm) falls back to the stats stretch", () => {
+    // v1 fixture: lbm is `fixed` but has no breaks yet
+    expect(byId("lbm").breaks ?? null).toBeNull();
     expect(scaleFor(byId("lbm"), "gm", stats).kind).toBe("ramp");
     expect(scaleFor(byId("lbm"), "bu", stats).kind).toBe("flat");
+  });
+
+  it("fixed layer with breaks (lbm v2) uses classes whatever the stats say", () => {
+    const lbm = (v2 as unknown as LayersFile).layers.find((l) => l.id === "lbm")!;
+    expect(lbm.breaks!.length).toBeGreaterThan(0);
+    expect(scaleFor(lbm, "gm", stats).kind).toBe("classes");
+    expect(scaleFor(lbm, "bu", {}).kind).toBe("classes");
   });
 
   it("degenerate or missing stats never produce an invalid interpolate", () => {
@@ -55,7 +65,7 @@ describe("layers", () => {
   });
 });
 
-import fixture from "../public/data/layers.json";
+import fixture from "./test-fixtures/layers-v2.json";
 import { classLabelFor, yearFor } from "./layers";
 import { SCORE } from "./palette";
 
