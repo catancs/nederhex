@@ -109,6 +109,11 @@ export interface StoreOptions {
   createWorker?: (() => WorkerLike) | null;
   /** Schedules a callback at idle time, returns a cancel function. Default: requestIdleCallback, else setTimeout. */
   idle?: (cb: () => void) => () => void;
+  /**
+   * A data request that has not answered after this many ms is aborted and
+   * fails like any other (callers retry it). Default 10000; 0 turns it off.
+   */
+  timeoutMs?: number;
 }
 
 export interface Store {
@@ -201,10 +206,29 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
   const valueListeners = new Set<(level: string, layer: string) => void>();
   const loadedSparse = new Map<string, Uint8Array | null>();
 
+  const timeoutMs = opts.timeoutMs ?? 10000;
+  /** Fetches a URL, aborted by `signal` or after `timeoutMs` (body included), whichever comes first. */
   const get = async (url: string, signal?: AbortSignal): Promise<Response> => {
-    const res = await (signal ? doFetch(url, { signal }) : doFetch(url));
-    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    return res;
+    if (!timeoutMs) {
+      const res = await (signal ? doFetch(url, { signal }) : doFetch(url));
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      return res;
+    }
+    const ac = new AbortController();
+    const abort = () => ac.abort();
+    if (signal?.aborted) abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(abort, timeoutMs);
+    try {
+      const res = await doFetch(url, { signal: ac.signal });
+      if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+      // read the body under the same deadline: a stalled body must not keep a level pending forever
+      const body = await res.arrayBuffer();
+      return new Response(body, { status: res.status, headers: res.headers });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
   };
 
   const init = (): Promise<Index> =>

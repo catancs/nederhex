@@ -337,6 +337,29 @@ describe("store", () => {
     await expect(again).resolves.toBeInstanceOf(Float64Array);
   });
 
+  it("a request that does not answer in time is aborted and fails, so the caller can retry", async () => {
+    const f = fixtureFetch((u) => u.includes("/values/"));
+    let aborted = 0;
+    const stalling = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        f.fetch(input, init).then(resolve, reject);
+        init?.signal?.addEventListener("abort", () => {
+          aborted++;
+          reject(new DOMException("aborted", "AbortError"));
+        });
+      })) as typeof fetch;
+    const store = createStore("/", { fetch: stalling, timeoutMs: 30 });
+    await store.init();
+    await expect(store.values("h9", "density")).rejects.toThrow();
+    expect(aborted).toBe(1);
+    // the failed file is not cached: the next call asks again and succeeds once the server answers
+    const again = store.values("h9", "density");
+    await flush();
+    await flush();
+    for (const c of f.held.splice(0)) if (c.url.endsWith("h9/density.bin")) c.resolve();
+    await expect(again).resolves.toBeInstanceOf(Float64Array);
+  });
+
   it("hex tiles: built in the worker when there is one, on the main thread otherwise, same bytes", async () => {
     const { hexTile: encode, prepareHexLevel, tileOf } = await import("./hextiles");
     const { hexPolygon } = await import("./hexgeom");
