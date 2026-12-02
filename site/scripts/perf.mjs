@@ -11,6 +11,12 @@
 //   zoom_transition_ms  jumpTo z7 -> z10.2 over Utrecht (h81 band to h1 band) to the next "idle"
 //   layer_switch_ms     hash change to another layer (at z10.2) to the next "idle"
 //   layer_switch_z7_ms  hash change to a third layer back at z7 to the next "idle"
+//   zoom_drawn_ms, switch_drawn_ms, switch_z7_drawn_ms
+//                       the same interactions, ended at the page's performance.mark
+//                       "nx-drawn" (our hex and admin layers fully drawn, basemap
+//                       not awaited); null when the page emits no such mark.
+//                       zoom_idle_ms, switch_idle_ms and switch_z7_idle_ms repeat
+//                       the "idle" ends under clearer names.
 // and counts bytes and requests up to the first hex frame, split into our own
 // data (/data/), our app shell (html, js, css, fonts, images on our origin) and
 // the basemap (openfreemap). See docs/perf/README.md for the method.
@@ -263,6 +269,26 @@ async function measure(browser, profileName, runIndex) {
   //   layer switch: the hash change was handled (idle armed inside a hashchange
   //     listener registered after the app's own) and, when the page emits
   //     performance.mark("nx-layer-applied"), that mark exists after t0.
+  // Waits for the first "nx-drawn" mark at or after `from` (performance.now
+  // units), up to `ms`. Returns its startTime, or null (page without marks).
+  const drawnAfter = (from, ms = 15000) =>
+    page.evaluate(
+      ({ from, ms }) =>
+        new Promise((resolve) => {
+          const find = () => performance.getEntriesByName("nx-drawn").find((m) => m.startTime >= from);
+          const usesMarks = !!window.__nxReady;
+          if (!usesMarks) return resolve(null);
+          const t0 = performance.now();
+          const tick = () => {
+            const m = find();
+            if (m) return resolve(m.startTime);
+            if (performance.now() - t0 > ms) return resolve(null);
+            setTimeout(tick, 20);
+          };
+          tick();
+        }),
+      { from, ms },
+    );
   const zoomTo = (zoom, level) =>
     page.evaluate(
       ({ zoom, level, center, timeout }) =>
@@ -283,7 +309,7 @@ async function measure(browser, profileName, runIndex) {
           const onIdle = () => {
             if (!drawn()) return map.once("idle", onIdle);
             clearTimeout(tm);
-            resolve(performance.now() - t0);
+            resolve({ ms: performance.now() - t0, t0 });
           };
           map.once("idle", onIdle);
           map.jumpTo({ center: [center.lon, center.lat], zoom });
@@ -306,7 +332,8 @@ async function measure(browser, profileName, runIndex) {
             clearTimeout(tm);
             const marks = performance.getEntriesByName("nx-layer-applied").filter((m) => m.startTime >= t0);
             const end = Math.max(performance.now(), ...marks.map((m) => m.startTime));
-            resolve(end - t0);
+            const applied0 = marks.length ? Math.min(...marks.map((m) => m.startTime)) : t0;
+            resolve({ ms: end - t0, t0, from: applied0 });
           };
           window.addEventListener(
             "hashchange",
@@ -336,6 +363,13 @@ async function measure(browser, profileName, runIndex) {
   let zoomMs = null;
   let switchMs = null;
   let switchZ7Ms = null;
+  let zoomDrawnMs = null;
+  let switchDrawnMs = null;
+  let switchZ7DrawnMs = null;
+  const drawnMs = async (r) => {
+    const at = await drawnAfter(r.from ?? r.t0);
+    return at === null ? null : at - r.t0;
+  };
   let interactionError = null;
   let zoomBytes = null;
   try {
@@ -345,15 +379,21 @@ async function measure(browser, profileName, runIndex) {
     await settle();
     await Promise.all(pending.splice(0));
     const before = requests.length;
-    zoomMs = await zoomTo(10.2, "h1");
+    const z = await zoomTo(10.2, "h1");
+    zoomMs = z.ms;
+    zoomDrawnMs = await drawnMs(z);
     await Promise.all(pending.splice(0));
     zoomBytes = requests.slice(before).filter((r) => r.kind === "own_data").reduce((a, r) => a + r.bytes, 0);
     await settle();
-    switchMs = await switchLayer(SWITCH_LAYER);
+    const sw = await switchLayer(SWITCH_LAYER);
+    switchMs = sw.ms;
+    switchDrawnMs = await drawnMs(sw);
     await settle();
     await zoomTo(7, "h81");
     await settle();
-    switchZ7Ms = await switchLayer(SWITCH_LAYER_Z7);
+    const sz = await switchLayer(SWITCH_LAYER_Z7);
+    switchZ7Ms = sz.ms;
+    switchZ7DrawnMs = await drawnMs(sz);
   } catch (e) {
     interactionError = String(e && e.message ? e.message : e);
   }
@@ -371,6 +411,12 @@ async function measure(browser, profileName, runIndex) {
     zoom_transition_own_data_bytes: zoomBytes,
     layer_switch_ms: round(switchMs),
     layer_switch_z7_ms: round(switchZ7Ms),
+    zoom_drawn_ms: round(zoomDrawnMs),
+    zoom_idle_ms: round(zoomMs),
+    switch_drawn_ms: round(switchDrawnMs),
+    switch_idle_ms: round(switchMs),
+    switch_z7_drawn_ms: round(switchZ7DrawnMs),
+    switch_z7_idle_ms: round(switchZ7Ms),
     bytes_own_data_first_paint: ownFirst.bytes,
     requests_first_paint: ownFirst.requests,
     bytes_app_first_paint: appFirst.bytes,
@@ -394,7 +440,8 @@ async function measure(browser, profileName, runIndex) {
   };
   console.log(
     `[${profileName} #${runIndex}] first_hex ${run.first_hex_ms} ms (${firstHexMethod}), idle ${run.first_idle_ms} ms, ` +
-      `zoom ${run.zoom_transition_ms} ms, switch ${run.layer_switch_ms} ms, switch z7 ${run.layer_switch_z7_ms} ms, ` +
+      `zoom drawn/idle ${run.zoom_drawn_ms}/${run.zoom_idle_ms} ms, switch drawn/idle ${run.switch_drawn_ms}/${run.switch_idle_ms} ms, ` +
+      `switch z7 drawn/idle ${run.switch_z7_drawn_ms}/${run.switch_z7_idle_ms} ms, ` +
       `own data ${ownFirst.bytes} B / ${ownFirst.requests} req${interactionError ? `, ERROR ${interactionError}` : ""}`,
   );
   return run;
@@ -408,6 +455,12 @@ function summarise(runs) {
     "zoom_transition_own_data_bytes",
     "layer_switch_ms",
     "layer_switch_z7_ms",
+    "zoom_drawn_ms",
+    "zoom_idle_ms",
+    "switch_drawn_ms",
+    "switch_idle_ms",
+    "switch_z7_drawn_ms",
+    "switch_z7_idle_ms",
     "bytes_own_data_first_paint",
     "requests_first_paint",
     "bytes_app_first_paint",
