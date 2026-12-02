@@ -6,9 +6,9 @@ describe("map bounds", () => {
     // desktop, and phones with the bottom sheet's largest peek (main.ts padding)
     const cases: [number, number, { top: number; bottom: number; left: number; right: number }][] = [
       [1440, 900, { top: 40, bottom: 40, left: 40, right: 40 }],
-      [390, 844, { top: 72, bottom: 380 + 12, left: 12, right: 12 }],
-      [360, 800, { top: 72, bottom: 380 + 12, left: 12, right: 12 }],
-      [360, 640, { top: 72, bottom: 180 + 12, left: 12, right: 12 }],
+      [390, 844, { top: 72, bottom: 380 + 44, left: 12, right: 12 }],
+      [360, 800, { top: 72, bottom: 380 + 44, left: 12, right: 12 }],
+      [360, 640, { top: 72, bottom: 180 + 44, left: 12, right: 12 }],
     ];
     for (const [w, h, pad] of cases) {
       const [west, south, east, north] = fittedView(NL_FIT, w, h, pad);

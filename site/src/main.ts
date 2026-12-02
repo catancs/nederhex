@@ -26,7 +26,9 @@ async function boot(root: HTMLElement) {
   // `#about` is a page over the map, not map state: boot the default view under it
   const aboutAtBoot = isAboutHash(location.hash);
   const hadHash = location.hash.length > 1 && !aboutAtBoot;
-  const initial = parseHash(aboutAtBoot ? "" : location.hash, layers);
+  // /nl/ is the Dutch entry page (its own link preview); without a hash it opens in Dutch
+  const pageLang = document.querySelector<HTMLMetaElement>('meta[name="nederhex-lang"]')?.content;
+  const initial = parseHash(aboutAtBoot ? "" : location.hash, layers, pageLang || undefined);
   setLang(initial.lang);
   const store = initStore(initial);
   const layerOf = (v: View) => layers.find((l) => l.id === v.layer) ?? layers[0];
@@ -70,7 +72,7 @@ async function boot(root: HTMLElement) {
         [NL_FIT[0], NL_FIT[1]],
         [NL_FIT[2], NL_FIT[3]],
       ],
-      { padding: narrow ? { top: 72, bottom: peekPx() + 12, left: 12, right: 12 } : 40, animate: false },
+      { padding: narrow ? { top: 72, bottom: peekPx() + 44, left: 12, right: 12 } : 40, animate: false }, // bottom: clear of the sheet and the attribution
     );
   }
 

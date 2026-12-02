@@ -6,7 +6,7 @@ export const NL_FIT: [number, number, number, number] = [3.36, 50.75, 7.23, 53.5
  * viewport fits inside it, so it must hold the first fit of NL_FIT even on a
  * tall phone (360 x 800 with the bottom sheet), or the country opens cropped.
  */
-export const MAX_BOUNDS: [number, number, number, number] = [-1.0, 47.0, 11.5, 56.5];
+export const MAX_BOUNDS: [number, number, number, number] = [-1.5, 45.5, 12.0, 57.0];
 
 
 /** Web Mercator y in world units (0 at the north edge, 1 at the south edge). */
