@@ -274,7 +274,11 @@ def test_values_sparse_and_names_tiny(tmp_path):
     v = packing.dequantise(np.frombuffer((out / lbm["file"]).read_bytes(), "<u2"), lbm["offset"], lbm["step"])
     assert v == pytest.approx(np.round(hx["lbm"].to_numpy(), 3), abs=1e-9)
     pop = e["layers"]["pop"]
-    assert pop["step"] > 1  # 477,903 people do not fit Uint16 at step 1: widened
+    # 477,903 people do not fit Uint16 at step 1: Uint32 at step 1, exact.
+    assert pop["type"] == "u32" and pop["step"] == 1
+    codes = np.frombuffer((out / pop["file"]).read_bytes(), "<u4")
+    assert packing.dequantise(codes, pop["offset"], pop["step"]) == pytest.approx(np.round(hx["pop"].to_numpy()), abs=1e-9)
+    assert "type" not in e["layers"]["density"]  # u16 when absent
     d = e["layers"]["density"]
     dv = packing.dequantise(np.frombuffer((out / d["file"]).read_bytes(), "<u2"), d["offset"], d["step"])
     assert np.isnan(dv[0]) and not np.isnan(dv[1:]).any()
@@ -312,7 +316,8 @@ def test_ids_order_matches_values(tmp_path):
         by_id = df.set_index("id")
         pick = rng.choice(len(ids), 50, replace=False)
         for name, layer in entry["layers"].items():
-            codes = np.frombuffer((tmp_path / layer["file"]).read_bytes(), "<u2")
+            codes = np.frombuffer((tmp_path / layer["file"]).read_bytes(),
+                                  "<u4" if layer.get("type") == "u32" else "<u2")
             assert len(codes) == len(ids)
             vals = packing.dequantise(codes, layer["offset"], layer["step"])
             for i in pick:
@@ -324,6 +329,39 @@ def test_ids_order_matches_values(tmp_path):
         if level in config.LEVELS_HEX:
             for i in pick:
                 assert bool(sparse[i]) == bool(by_id.at[ids[i], "sparse"])
+
+
+@pytest.mark.skipif(not LEVEL_FILE.exists(), reason="level parquets not built")
+def test_numbers_unchanged_real_data(tmp_path):
+    """Every value file at every level decodes to exactly what the old tiles
+    carried (round(v, decimals)); counts are exact integers."""
+    contract_layers = export.contract()["layers"]
+    for level in config.LEVELS:
+        df = export.load_level(level)
+        entry = export.write_level(tmp_path, level, df, contract_layers)
+        for name, layer in entry["layers"].items():
+            u32 = layer.get("type") == "u32"
+            assert layer.get("type", "u16") in ("u16", "u32")
+            codes = np.frombuffer((tmp_path / layer["file"]).read_bytes(), "<u4" if u32 else "<u2")
+            got = packing.dequantise(codes, layer["offset"], layer["step"])
+            want = np.round(df[name].to_numpy(dtype=float), export._decimals(name) or 0)
+            assert np.array_equal(np.isnan(got), np.isnan(want)), (level, name)
+            ok = ~np.isnan(want)
+            assert np.abs(got[ok] - want[ok]).max(initial=0) < 1e-6, (level, name, layer)
+            if name in export.INT_FIELDS:
+                assert layer["step"] == 1, (level, name)
+
+
+def test_gm_low_zoom_run_is_coarser():
+    runs = export.tile_runs()
+    gm = [r for r in runs if r[0] == "gm"]
+    assert [(lo, hi) for _, lo, hi, _ in gm] == [(4, 7), (8, 9)]
+    low_extra = gm[0][3]
+    assert "-D9" in low_extra and "-d9" in low_extra and "--simplification=2" in low_extra
+    assert gm[1][3] == []
+    assert [(lvl, lo, hi) for lvl, lo, hi, _ in runs if lvl != "gm"] == [("wk", 9, 12), ("bu", 11, 13)]
+    args = export.tippecanoe_args("gm", 4, 7, gm[0][3], Path("a"), Path("b"))
+    assert "--detect-shared-borders" in args and "-Z4" in args and "-z7" in args
 
 
 def _decode_tile(path: Path, z: int, x: int, y: int) -> dict:

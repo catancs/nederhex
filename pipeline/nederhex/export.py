@@ -20,14 +20,16 @@ Inside the hash dir (all paths in index.json are relative to it):
 - `values/<level>/<layer>.bin`: Uint16 LE per feature in index order, 65535 =
   null, value = offset + code * step (see packing.py). The resolution is the
   rounding the old tiles used (`_decimals`), so decoded values equal the old
-  tile values, except where a range does not fit 65534 steps: then the step
-  is widened (counts at coarse levels) and the error is at most step / 2.
+  tile values. Where a range does not fit 65534 steps at that resolution
+  (counts at coarse levels), the file is Uint32 LE instead (null 4294967295)
+  and its layer entry carries `"type": "u32"`; absent means u16.
 - `names.json`: `{admin level: [[name, gm_index, wk_index, bu_index], ...],
   hex level: [[gm_index, wk_index, bu_index], ...]}`; indices point into the
   admin id arrays, null where unknown or where the slot is the feature itself.
 - `tiles/{z}/{x}/{y}.pbf`: uncompressed MVT with admin geometry only
   (source-layers gm z4-9, wk z9-12, bu z11-13; properties `id` and `i` =
-  index), shared borders simplified identically on both sides.
+  index), shared borders simplified identically on both sides; gm at z4-7 is
+  coarser (`GM_LOW`).
 - `stats.json`: `{layer: {level: {p2, p98, nl, bins, counts, [top, bottom],
   [sparse_count]}}}`. `bins` are the 31 edges of 30 equal bins over p2..p98
   (values outside are clamped into the end bins).
@@ -62,6 +64,11 @@ ALIASES_JSON = Path(__file__).with_name("aliases.json")
 # Admin tile bands (source-layer zoom ranges, no overlap zoom beyond the style
 # bands gm z<9, wk 9-11.5, bu >=11.5). MapLibre overzooms z13 to the map's z14.
 TILE_BANDS = {"gm": (4, 9), "wk": (9, 12), "bu": (11, 13)}
+# gm at z4-7 (the opening view) gets its own coarser run: detail 512 (one unit
+# per CSS pixel of a 512 px tile) and a 2 unit simplification, which keeps a
+# phone's first screen of outlines near 20 KB gzipped. Shared borders are still
+# simplified identically on both sides.
+GM_LOW = (4, 7, ["-d9", "-D9", "--simplification=2"])
 MIN_ZOOM, MAX_ZOOM = 4, 13
 # Not map layers, but read by the card (no-data reason for housing shares).
 EXTRA_VALUES = ["homes"]
@@ -462,11 +469,17 @@ def write_level(out: Path, level: str, df: pd.DataFrame, layers: list[dict]) -> 
     entry_layers = {}
     for name, field in value_fields(level, df, layers).items():
         values = pd.to_numeric(df[field], errors="coerce").to_numpy(dtype="float64")
-        codes, offset, step = packing.quantise(values, resolution(field))
+        res = resolution(field)
+        codes, offset, step = packing.quantise(values, res)
+        wide = step > res * (1 + 1e-9)  # Uint16 would round beyond the display: use Uint32
+        if wide:
+            codes, offset, step = packing.quantise32(values, res)
         path = f"values/{level}/{name}.bin"
         (out / path).parent.mkdir(parents=True, exist_ok=True)
-        (out / path).write_bytes(codes.astype("<u2").tobytes())
+        (out / path).write_bytes(codes.tobytes())
         entry_layers[name] = {"file": path, "offset": offset, "step": step}
+        if wide:
+            entry_layers[name]["type"] = "u32"
     return {"count": n, "ids": ids, "sparse": sparse, "layers": entry_layers}
 
 
@@ -498,16 +511,29 @@ def build_names(levels: dict[str, pd.DataFrame]) -> dict:
 
 # ---------------------------------------------------------------- tiles
 
-def tippecanoe_args(level: str, src: Path, out: Path) -> list[str]:
-    """One tippecanoe run per admin level (per-layer zooms inside `-L` are
+def tile_runs() -> list[tuple[str, int, int, list[str]]]:
+    """(level, minzoom, maxzoom, extra flags) per tippecanoe run."""
+    runs = []
+    for level in config.LEVELS_ADMIN:
+        lo, hi = TILE_BANDS[level]
+        if level == "gm":
+            runs.append(("gm", GM_LOW[0], GM_LOW[1], list(GM_LOW[2])))
+            runs.append(("gm", GM_LOW[1] + 1, hi, []))
+        else:
+            runs.append((level, lo, hi, []))
+    return runs
+
+
+def tippecanoe_args(level: str, lo: int, hi: int, extra: list[str], src: Path, out: Path) -> list[str]:
+    """One tippecanoe run per zoom range (per-layer zooms inside `-L` are
     ignored by tippecanoe 2.79), merged with tile-join."""
-    lo, hi = TILE_BANDS[level]
     return [
         "tippecanoe", "-o", str(out), "--force", "--quiet", f"-Z{lo}", f"-z{hi}", "-l", level,
         "-r1",  # never thin features by zoom
         "--no-feature-limit", "--no-tile-size-limit",  # never drop features (holes)
         "--no-tiny-polygon-reduction",
         "--detect-shared-borders",  # simplify shared borders identically: no gaps
+        *extra,
         str(src),
     ]
 
@@ -517,7 +543,7 @@ def admin_tiles(admin: dict[str, gpd.GeoDataFrame], out_dir: Path) -> Path:
     out_dir = Path(out_dir)
     with tempfile.TemporaryDirectory(prefix="nederhex-tiles-") as tmp:
         tmp = Path(tmp)
-        parts, procs = [], []
+        parts, procs, srcs = [], [], {}
         for level in config.LEVELS_ADMIN:
             if level not in admin:
                 continue
@@ -525,11 +551,14 @@ def admin_tiles(admin: dict[str, gpd.GeoDataFrame], out_dir: Path) -> Path:
             frame = gpd.GeoDataFrame({"id": df["id"].astype(str).to_numpy(),
                                       "i": np.arange(len(df), dtype="int64")},
                                      geometry=df.geometry.to_numpy(), crs=df.crs).to_crs(config.CRS_TILES)
-            src = tmp / f"{level}.geojsonseq"
-            frame.to_file(src, driver="GeoJSONSeq", engine="pyogrio", COORDINATE_PRECISION=6, RS="NO")
-            part = tmp / f"{level}.pmtiles"
+            srcs[level] = tmp / f"{level}.geojsonseq"
+            frame.to_file(srcs[level], driver="GeoJSONSeq", engine="pyogrio", COORDINATE_PRECISION=6, RS="NO")
+        for level, lo, hi, extra in tile_runs():
+            if level not in srcs:
+                continue
+            part = tmp / f"{level}_{lo}_{hi}.pmtiles"
             parts.append(part)
-            procs.append((level, subprocess.Popen(tippecanoe_args(level, src, part))))
+            procs.append((level, subprocess.Popen(tippecanoe_args(level, lo, hi, extra, srcs[level], part))))
         for level, proc in procs:
             if proc.wait() != 0:
                 raise RuntimeError(f"tippecanoe failed for {level}")
@@ -585,7 +614,8 @@ def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[di
             "version": "",
             "format": {
                 "ids": "hex: Int16 LE (q, r) pairs; admin: JSON array of CBS codes",
-                "values": "Uint16 LE, 65535 = null, value = offset + code * step",
+                "values": "Uint16 LE, 65535 = null, value = offset + code * step; "
+                          "layer type u32: Uint32 LE, 4294967295 = null",
                 "bitset": "bit i = byte[i >> 3] & (1 << (i & 7)); set = sparse",
                 "names": "admin: [name, gm_index, wk_index, bu_index]; hex: [gm_index, wk_index, bu_index]",
             },

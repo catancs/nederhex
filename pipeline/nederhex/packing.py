@@ -1,6 +1,7 @@
 """Binary packing for the split data export (see export.py for the layout).
 
-- Values: Uint16 little-endian, `NULL` (65535) for a missing value, value =
+- Values: Uint16 little-endian (Uint32 via `quantise32` where Uint16 cannot
+  hold the range at the resolution, null 4294967295), `NULL` (65535) for a missing value, value =
   offset + code * step. `quantise` puts the offset on the resolution grid, so
   with step == resolution the decoded value equals the value rounded to that
   resolution. When the range needs more than `MAX_CODE` steps, the step is
@@ -18,6 +19,8 @@ import numpy as np
 
 NULL = 65535
 MAX_CODE = 65534
+NULL32 = 4294967295
+MAX_CODE32 = 4294967294
 
 
 def _clean(x: float) -> float:
@@ -26,9 +29,20 @@ def _clean(x: float) -> float:
 
 
 def quantise(values: np.ndarray, resolution: float) -> tuple[np.ndarray, float, float]:
+    """Uint16 codes (NULL = 65535)."""
+    return _quantise(values, resolution, MAX_CODE, NULL, "<u2")
+
+
+def quantise32(values: np.ndarray, resolution: float) -> tuple[np.ndarray, float, float]:
+    """Uint32 codes (NULL32 = 4294967295), for ranges Uint16 cannot hold at
+    the resolution (index.json `"type": "u32"`)."""
+    return _quantise(values, resolution, MAX_CODE32, NULL32, "<u4")
+
+
+def _quantise(values, resolution: float, max_code: int, null: int, dtype: str):
     v = np.asarray(values, dtype="float64")
     ok = np.isfinite(v)
-    codes = np.full(v.shape, NULL, dtype="<u2")
+    codes = np.full(v.shape, null, dtype=dtype)
     if not ok.any():
         return codes, 0.0, _clean(resolution)
     # Values in resolution units. Multiply by an integer scale where there is
@@ -37,18 +51,18 @@ def quantise(values: np.ndarray, resolution: float) -> tuple[np.ndarray, float, 
     grid = v[ok] * round(scale) if abs(scale - round(scale)) < 1e-9 else v[ok] / resolution
     lo = math.floor(round(float(grid.min()), 6))
     span = float(grid.max()) - lo
-    k = max(1, math.ceil(round(span / MAX_CODE, 9)))
+    k = max(1, math.ceil(round(span / max_code, 9)))
     # k == 1: round before shifting, so ties round as np.round(v, decimals).
     c = np.round(grid) - lo if k == 1 else np.round((grid - lo) / k)
-    c = np.clip(c, 0, MAX_CODE)
-    codes[ok] = c.astype("<u2")
+    c = np.clip(c, 0, max_code)
+    codes[ok] = c.astype(dtype)
     return codes, _clean(lo * resolution), _clean(k * resolution)
 
 
 def dequantise(codes: np.ndarray, offset: float, step: float) -> np.ndarray:
     c = np.asarray(codes)
     out = offset + c.astype("float64") * step
-    out[c == NULL] = np.nan
+    out[c == (NULL32 if c.dtype.itemsize == 4 else NULL)] = np.nan
     return out
 
 

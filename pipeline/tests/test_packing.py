@@ -69,3 +69,13 @@ def test_ids_roundtrip():
     assert dq.tolist() == q.tolist() and dr.tolist() == r.tolist()
     with pytest.raises(ValueError):
         packing.encode_ids(np.array([40000]), np.array([0]))
+
+
+def test_quantise32_exact_counts():
+    v = np.array([971.0, 934_526.0, np.nan, 50_000.4, 2.5])
+    codes, offset, step = packing.quantise32(v, 1.0)
+    assert codes.dtype == np.dtype("<u4") and step == 1.0
+    assert codes[2] == packing.NULL32 == 4294967295
+    back = packing.dequantise(codes, offset, step)
+    assert np.isnan(back[2])
+    assert back[[0, 1, 3, 4]].tolist() == np.round(v[[0, 1, 3, 4]]).tolist()
