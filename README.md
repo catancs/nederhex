@@ -23,8 +23,9 @@ and reference year.
 - Search any gemeente, wijk, buurt or town (woonplaats), with aliases such as
   Den Haag, The Hague, Den Bosch and spellings without diacritics.
 - Share the URL: it holds language, layer, mode, selection and map position.
-- The About page lists every source file with its retrieval date, size,
-  checksum and licence.
+- The About page lists every source with its title, year, licence, retrieval
+  date and download size; per-file URLs and sha256 checksums are in
+  `/data/manifest.json`.
 
 ## Layers
 
