@@ -30,7 +30,8 @@ function longDate(date: Date, lang: Lang): string {
 /** A one-line reference for reports and articles, in the given language. */
 export function citation(input: {
   layerLabel: string;
-  year: number;
+  /** As in the layer contract: "2025", or a range such as "2020-2022". */
+  year: string;
   sourceLabel: string;
   url: string;
   date: Date;
@@ -99,7 +100,8 @@ const ICON = `
 export interface ShareContext {
   lang: Lang;
   layerLabel: string;
-  year: number;
+  /** Reference year as text ("2025", "2020-2022"). */
+  year: string;
   /** Attribution label of the layer's source ("Source: CBS"); the prefix is dropped. */
   sourceLabel: string;
   /** Name of the selected place, if any. */
@@ -176,29 +178,44 @@ export function mountShare(
   function showFallback(value: string, labelKey: "share.fallback_link" | "share.fallback_cite") {
     fallbackLabel.textContent = t(labelKey);
     field.value = value;
-    field.rows = labelKey === "share.fallback_link" ? 2 : 4;
+    field.rows = labelKey === "share.fallback_link" ? 2 : 5;
     fallback.hidden = false;
     field.focus();
     field.setSelectionRange(0, value.length);
     field.select();
   }
 
+  /** Bumped per action, so a late result of an earlier tap does not close the menu. */
+  let attempt = 0;
+
+  /**
+   * Show, fill and select the field inside the tap (where focus and selection
+   * stick, also in in-app browsers), then try the share sheet or the
+   * clipboard. On success the menu closes; otherwise the field simply stays,
+   * also when the clipboard never answers.
+   */
+  function run(value: string, labelKey: "share.fallback_link" | "share.fallback_cite", act: () => Promise<ShareResult>, copiedKey: string) {
+    const id = ++attempt;
+    showFallback(value, labelKey);
+    void act().then((r) => {
+      if (id !== attempt || r === "fallback") return;
+      if (r === "copied") say(t(copiedKey));
+      closeToButton();
+    });
+  }
+
   function onShareLink() {
     const c = deps.context();
     const url = shareUrl(c.href);
     const msg = c.place ? t("share.text_place", { layer: c.layerLabel, place: c.place }) : c.layerLabel;
-    fallback.hidden = true;
     const nav = typeof navigator !== "undefined" ? navigator : undefined;
-    // neither API (some in-app browsers): show the field within the tap, where focus and selection stick
-    if (!nav?.share && !nav?.clipboard?.writeText) return showFallback(url, "share.fallback_link");
     // called straight from the click: the share sheet needs the user's gesture
-    void shareView({ share: nav?.share?.bind(nav), clipboard: nav?.clipboard }, { title: t("app.title"), text: msg, url }).then((r) => {
-      if (r === "copied") {
-        say(t("share.copied"));
-        closeToButton();
-      } else if (r === "fallback") showFallback(url, "share.fallback_link");
-      else closeToButton();
-    });
+    run(
+      url,
+      "share.fallback_link",
+      () => shareView({ share: nav?.share?.bind(nav), clipboard: nav?.clipboard }, { title: t("app.title"), text: msg, url }),
+      "share.copied",
+    );
   }
 
   function onCopyCitation() {
@@ -211,15 +228,8 @@ export function mountShare(
       date: new Date(),
       lang: c.lang,
     });
-    fallback.hidden = true;
     const nav = typeof navigator !== "undefined" ? navigator : undefined;
-    if (!nav?.clipboard?.writeText) return showFallback(s, "share.fallback_cite");
-    void copyText(nav.clipboard, s).then((r) => {
-      if (r === "copied") {
-        say(t("share.cite_copied"));
-        closeToButton();
-      } else showFallback(s, "share.fallback_cite");
-    });
+    run(s, "share.fallback_cite", () => copyText(nav?.clipboard, s), "share.cite_copied");
   }
 
   function onOutside(e: PointerEvent) {
@@ -228,6 +238,13 @@ export function mountShare(
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") close();
   }
+
+  // keyboard focus leaving the menu (Tab past the last item) closes it; a null
+  // relatedTarget (the window lost focus, e.g. to a share sheet) does not
+  wrap.addEventListener("focusout", (e) => {
+    const to = e.relatedTarget as Node | null;
+    if (to && !wrap.contains(to)) close();
+  });
 
   function open() {
     menu ??= build();
@@ -240,6 +257,7 @@ export function mountShare(
   }
 
   function close() {
+    attempt++;
     if (!menu || menu.hidden) return;
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");

@@ -306,7 +306,7 @@ async function boot(root: HTMLElement) {
             return {
               lang: view.lang,
               layerLabel: label(layer.labels),
-              year: Number(yearFor(layer, map.visibleLevel())),
+              year: yearFor(layer, map.visibleLevel()),
               sourceLabel: a ? label(a) : layer.source,
               place: view.selected ? placeName : null,
               href: location.origin + location.pathname + location.search + formatHash(view),
@@ -320,12 +320,17 @@ async function boot(root: HTMLElement) {
       .then(({ mountHint, localStore }) => {
         const narrow = window.matchMedia("(max-width: 760px)").matches;
         // phones: over the map just above the sheet, near the search button; desktop: under the search field
-        mountHint(narrow ? shell.overlay : shell.slots.search, localStore(), (dismiss) => {
+        const hint = mountHint(narrow ? shell.overlay : shell.slots.search, localStore(), (dismiss) => {
           const m = map.map;
+          // any move the user starts (drag, pinch, wheel, keys); programmatic moves have no originalEvent
+          const onMove = (e: { originalEvent?: unknown }) => {
+            if (e.originalEvent) dismiss();
+          };
           m.on("click", dismiss);
           m.on("zoomstart", dismiss);
+          m.on("movestart", onMove);
           const unsub = store.subscribe((v, prev) => {
-            if (v.layer !== prev.layer) dismiss();
+            if (v.layer !== prev.layer || v.mode !== prev.mode) dismiss();
           });
           const onFocus = (e: FocusEvent) => {
             if ((e.target as Element | null)?.classList?.contains("search-input")) dismiss();
@@ -334,10 +339,16 @@ async function boot(root: HTMLElement) {
           return () => {
             m.off("click", dismiss);
             m.off("zoomstart", dismiss);
+            m.off("movestart", onMove);
             unsub();
             document.removeEventListener("focusin", onFocus);
           };
         });
+        if (hint) {
+          // follows NL/EN while it is up; the listener drops itself once the hint is gone
+          const onLang = () => void (hint.relabel() || langListeners.delete(onLang));
+          langListeners.add(onLang);
+        }
       })
       .catch(() => undefined);
   }

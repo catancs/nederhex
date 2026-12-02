@@ -8,7 +8,7 @@ const data = { title: "Nederhex", text: "Average household size", url: URL_EN };
 
 describe("citation", () => {
   it("formats the English citation", () => {
-    const c = citation({ layerLabel: "Average household size", year: 2025, sourceLabel: "CBS", url: URL_EN, date: DAY, lang: "en" });
+    const c = citation({ layerLabel: "Average household size", year: "2025", sourceLabel: "CBS", url: URL_EN, date: DAY, lang: "en" });
     expect(c).toBe(
       "Nederhex (nederhex.netlify.app), Average household size 2025, source: CBS, viewed 2 December 2026. https://nederhex.netlify.app/#en/hh_size/hexes/-/-/8.97/52.2351/4.9192",
     );
@@ -17,11 +17,18 @@ describe("citation", () => {
 
   it("formats the Dutch citation", () => {
     const url = URL_EN.replace("#en/", "#nl/");
-    const c = citation({ layerLabel: "Gemiddelde huishoudensgrootte", year: 2025, sourceLabel: "CBS", url, date: DAY, lang: "nl" });
+    const c = citation({ layerLabel: "Gemiddelde huishoudensgrootte", year: "2025", sourceLabel: "CBS", url, date: DAY, lang: "nl" });
     expect(c).toBe(
       `Nederhex (nederhex.netlify.app), Gemiddelde huishoudensgrootte 2025, bron: CBS, bekeken op 2 december 2026. ${url}`,
     );
     expect(c.includes(EM)).toBe(false);
+  });
+
+  it("keeps a year range as text", () => {
+    const url = "https://nederhex.netlify.app/#en/elev_med/hexes/-/-/7/52.2/5.3";
+    const c = citation({ layerLabel: "Median elevation", year: "2020-2022", sourceLabel: "AHN", url, date: DAY, lang: "en" });
+    expect(c).toBe(`Nederhex (nederhex.netlify.app), Median elevation 2020-2022, source: AHN, viewed 2 December 2026. ${url}`);
+    expect(c.includes("NaN")).toBe(false);
   });
 
   it("names the source without the Source/Bron prefix", () => {

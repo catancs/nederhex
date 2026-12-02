@@ -46,16 +46,25 @@ export function mountHint(
   parent: HTMLElement,
   storage: Storage | null,
   dismissOn: (dismiss: () => void) => () => void,
-): void {
-  if (!shouldShowHint(storage)) return;
+): { relabel(): boolean } | null {
+  if (!shouldShowHint(storage)) return null;
   const close = h(
     "button",
-    { type: "button", class: "hint-close", "aria-label": t("hint.close") },
+    { type: "button", class: "hint-close" },
     h("span", { "aria-hidden": "true" }, "×"),
   );
-  const el = h("div", { class: "hint", role: "note" }, h("span", { class: "hint-text" }, t("hint.text")), close);
-  parent.append(el);
+  const text = h("span", { class: "hint-text" });
+  const el = h("div", { class: "hint", role: "note" }, text, close);
+  /** Set the text in the current language; false once the hint is gone. */
+  function relabel(): boolean {
+    if (done) return false;
+    text.textContent = t("hint.text");
+    close.setAttribute("aria-label", t("hint.close"));
+    return true;
+  }
   let done = false;
+  relabel();
+  parent.append(el);
   let unlisten: () => void = () => undefined;
   const timer = setTimeout(() => dismiss(), HINT_MS);
   function dismiss() {
@@ -73,4 +82,5 @@ export function mountHint(
   close.addEventListener("click", dismiss);
   unlisten = dismissOn(dismiss);
   if (done) unlisten();
+  return { relabel };
 }

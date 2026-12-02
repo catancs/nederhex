@@ -160,7 +160,7 @@ button, select { font: inherit; color: inherit; }
   font: 13px/1.4 var(--font);
   color: var(--ink);
   resize: none;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .share-field:focus { outline: none; box-shadow: 0 0 0 3px rgba(47, 105, 135, 0.15); }
 .share-toast {

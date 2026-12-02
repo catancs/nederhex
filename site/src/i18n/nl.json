@@ -127,6 +127,6 @@
   "share.fallback_cite": "Kopieer deze bronvermelding:",
   "share.text_place": "{layer}, {place}",
   "share.citation": "Nederhex ({host}), {layer} {year}, bron: {source}, bekeken op {date}. {url}",
-  "hint.text": "Zoek je woonplaats of tik op een zeshoek",
+  "hint.text": "Zoek je woonplaats of tik op een hexagon",
   "hint.close": "Tip sluiten"
 }
