@@ -176,16 +176,18 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   /* Layers ------------------------------------------------------------------- */
 
   /**
-   * A level's value-fill colour for every layer whose scale is known (its
-   * statistics are in, or it has fixed breaks), as one expression keyed by
-   * feature state `l` (see `fillColourAll`). `key` names the layers in it.
+   * A level's value-fill colour for every layer at the level, as one
+   * expression keyed by feature state `l` (see `fillColourAll`). `key` names
+   * the layers and which of them have their statistics in.
    */
   function fillPaint(level: LevelId) {
+    // every layer of the level: one without statistics yet gets the flat fallback colour of
+    // `scaleFor`, as before; the key notes which have statistics, so their arrival rebuilds once
     const branches = deps.contract.layers
-      .filter((l) => l.levels.includes(level) && (deps.stats[l.id] || (l.scale === "fixed" && Array.isArray(l.breaks) && l.breaks.length > 0)))
+      .filter((l) => l.levels.includes(level))
       .map((l) => ({ layer: l, index: layerIndex.get(l.id)!, tol: tol(level, l.id) }));
     return {
-      key: branches.map((b) => b.layer.id).join(","),
+      key: branches.map((b) => (deps.stats[b.layer.id] ? b.layer.id : `${b.layer.id}?`)).join(","),
       expr: fillColourAll(branches, level, deps.stats),
     };
   }
@@ -397,8 +399,13 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     writes.start(level, n, write, { first, priority: visible ? 0 : 1 });
   }
 
-  /** Writes the places that are in view now for every unfinished write of a level on screen. */
+  /**
+   * Writes the places that are in view now for every unfinished write of a
+   * level on screen, and hides the old hatch of places coming into view of
+   * a level that waits for its values.
+   */
   function flushVisible() {
+    for (const l of ALL_LEVELS) if (dimmed[l]) markPending(l);
     const jobs = writes.jobs();
     if (!jobs.length) return;
     const z = map.getZoom();
@@ -424,6 +431,37 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     const f = on ? PENDING_DIM : 1;
     map.setPaintProperty(id.fill(level), "fill-opacity", crossfadeOpacity(level, 0.86 * f));
     if (isHex(level)) map.setPaintProperty(id.sparse(level), "fill-opacity", crossfadeOpacity(level, 0.92 * f));
+    if (on) markPending(level);
+  }
+
+  /**
+   * The no-data hatch reads feature state, so it cannot be dimmed like the
+   * fills without re-laying out the tiles. Instead the places in view of a
+   * pending level get feature state `p` (about 2k writes at h1), which hides
+   * their hatch (`nodataOpacity`); places that come into view later get it
+   * in `flushVisible`. The new values unset it in the same write (see
+   * `showLayerAt`); a switch back to the layer still drawn unsets it here.
+   */
+  const marked: Record<string, Uint8Array> = {};
+  function markPending(level: LevelId) {
+    if (!map.getLayer(id.nodata(level))) return;
+    const idx = inView(level);
+    if (!idx) return;
+    const m = (marked[level] ??= new Uint8Array(index.levels[level]?.count ?? 0));
+    for (const i of idx) {
+      if (m[i]) continue;
+      m[i] = 1;
+      map.setFeatureState(target(level, i), { p: true });
+    }
+  }
+  function unmarkAll(level: LevelId) {
+    const m = marked[level];
+    if (!m) return;
+    for (let i = 0; i < m.length; i++) {
+      if (!m[i]) continue;
+      m[i] = 0;
+      map.setFeatureState(target(level, i), { p: false });
+    }
   }
 
   /**
@@ -457,9 +495,16 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (layerOf(current).id !== layer.id || !hasSource(level)) return;
         setFill(level);
         const li = layerIndex.get(layer.id) ?? -1;
+        const m = marked[level];
         writeLevel(level, (i) => {
-          const st = store.stateAt(level, layer, i) as (FeatureStateValue & { l?: number }) | undefined;
-          if (st) st.l = li; // a fresh object per call
+          const st = store.stateAt(level, layer, i) as (FeatureStateValue & { l?: number; p?: boolean }) | undefined;
+          if (st) {
+            st.l = li; // a fresh object per call
+            if (m?.[i]) {
+              st.p = false; // the hatch shows again with the new values (falsy, never removed)
+              m[i] = 0;
+            }
+          }
           return st;
         });
         filled[level] = true;
@@ -528,6 +573,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (dimmed[l]) {
           guards[l].cancel();
           dim(l, false);
+          unmarkAll(l);
         }
         continue;
       }
@@ -818,7 +864,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (!map.getLayer(id.range(l))) continue;
         const on = !!range && l === lvl;
         map.setLayoutProperty(id.range(l), "visibility", on ? "visible" : "none");
-        map.setPaintProperty(id.range(l), "line-opacity", on && range ? rangeOpacity(range, tol(l, layer.id)) : 0);
+        map.setPaintProperty(id.range(l), "line-opacity", on && range ? rangeOpacity(range, tol(l, layer.id), layerIndex.get(layer.id)) : 0);
       }
     },
     fitBbox([w, s, e, n], opts = {}) {

@@ -181,15 +181,33 @@ export function fillColourAll(branches: FillBranch[], level: LevelId | string, s
 /** `fill-color` of the "very few residents" layer. */
 export const sparseColour: ExpressionSpecification = ["case", ["==", K, 2], SPARSE_COLOUR, TRANSPARENT];
 
-/** `fill-opacity` of the hatched no-data layer (fill-pattern cannot read feature state). */
-export const nodataOpacity: ExpressionSpecification = ["case", ["==", K, 1], 0.9, 0];
+/**
+ * `fill-opacity` of the hatched no-data layer (fill-pattern cannot read
+ * feature state). Feature state `p` (pending) hides the hatch of a place
+ * while the new layer's values are on their way: the hatch is then the old
+ * layer's "no data", and unlike the fills it cannot be dimmed without
+ * re-laying out the tiles (its opacity reads feature state).
+ */
+export const nodataOpacity: ExpressionSpecification = [
+  "case",
+  ["all", ["==", K, 1], ["!", ["boolean", ["feature-state", "p"], false]]],
+  0.9,
+  0,
+];
 
 /** `line-color` of the hairlines between hexes: drawn once a place has its state. */
 export const edgeColour: ExpressionSpecification = ["case", [">=", K, 0], "#f7f8f6", TRANSPARENT];
 
-/** `line-opacity` outlining places whose value lies in [min, max) (legend hover); `tol` as in `classIndex`. */
-export function rangeOpacity(range: { min: number; max: number }, tol = 0): ExpressionSpecification {
-  return ["case", ["all", ["==", K, 0], [">=", V, range.min - tol], ["<", V, range.max - tol]], 1, 0];
+/**
+ * `line-opacity` outlining places whose value lies in [min, max) (legend
+ * hover); `tol` as in `classIndex`. With `layerIndex`, only places that hold
+ * that layer's values (feature state `l`) are outlined, never another
+ * layer's values still in state while the new ones load.
+ */
+export function rangeOpacity(range: { min: number; max: number }, tol = 0, layerIndex?: number): ExpressionSpecification {
+  const conds: ExpressionSpecification[] = [["==", K, 0], [">=", V, range.min - tol], ["<", V, range.max - tol]];
+  if (layerIndex !== undefined) conds.push(["==", L, layerIndex]);
+  return ["case", ["all", ...conds], 1, 0];
 }
 
 /**

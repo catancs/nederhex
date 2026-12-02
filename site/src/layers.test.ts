@@ -160,6 +160,9 @@ describe("feature-state paint", () => {
     expect(evalAt(hatch, { v: null, k: 2 })).toBe(0);
     expect(evalAt(hatch, { v: 4, k: 0 })).toBe(0);
     expect(evalAt(hatch, {})).toBe(0);
+    // pending: the old layer's hatch is hidden until the new values unset p
+    expect(evalAt(hatch, { v: null, k: 1, p: true })).toBe(0);
+    expect(evalAt(hatch, { v: null, k: 1, p: false })).toBe(0.9);
     const edge = compile(edgeColour, "line", "line-color");
     same(evalAt(edge, { v: 4, k: 0 }), "#f7f8f6");
     same(evalAt(edge, { v: null, k: 1 }), "#f7f8f6");
@@ -173,6 +176,11 @@ describe("feature-state paint", () => {
     expect(evalAt(e, { v: 15, k: 0 })).toBe(1);
     expect(evalAt(e, { v: 19.96, k: 0 })).toBe(0);
     expect(evalAt(e, { v: null, k: 1 })).toBe(0);
+    // with a layer index, only places holding that layer's values are outlined
+    const g = compile(rangeOpacity({ min: 10, max: 20 }, 0.05, 4), "line", "line-opacity");
+    expect(evalAt(g, { v: 15, k: 0, l: 4 })).toBe(1);
+    expect(evalAt(g, { v: 15, k: 0, l: 3 })).toBe(0);
+    expect(evalAt(g, { v: 15, k: 0 })).toBe(0);
   });
 });
 
