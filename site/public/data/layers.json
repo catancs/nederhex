@@ -1,0 +1,600 @@
+{
+  "version": 1,
+  "levels": {
+    "h81": {
+      "kind": "hex",
+      "area_km2": 81,
+      "labels": {
+        "nl": "Hexagonen 81 km2",
+        "en": "Hexagons 81 km2"
+      }
+    },
+    "h9": {
+      "kind": "hex",
+      "area_km2": 9,
+      "labels": {
+        "nl": "Hexagonen 9 km2",
+        "en": "Hexagons 9 km2"
+      }
+    },
+    "h1": {
+      "kind": "hex",
+      "area_km2": 1,
+      "labels": {
+        "nl": "Hexagonen 1 km2",
+        "en": "Hexagons 1 km2"
+      }
+    },
+    "gm": {
+      "kind": "admin",
+      "labels": {
+        "nl": "Gemeenten",
+        "en": "Municipalities"
+      }
+    },
+    "wk": {
+      "kind": "admin",
+      "labels": {
+        "nl": "Wijken",
+        "en": "Districts"
+      }
+    },
+    "bu": {
+      "kind": "admin",
+      "labels": {
+        "nl": "Buurten",
+        "en": "Neighbourhoods"
+      }
+    }
+  },
+  "attribution": {
+    "cbs": {
+      "nl": "Bron: CBS",
+      "en": "Source: CBS"
+    },
+    "cbs_bbg": {
+      "nl": "Bron: CBS, Kadaster",
+      "en": "Source: CBS, Kadaster"
+    },
+    "ahn": {
+      "nl": "Bron: AHN",
+      "en": "Source: AHN"
+    },
+    "lbm": {
+      "nl": "Bron: Leefbaarometer (BZK)",
+      "en": "Source: Leefbaarometer (BZK)"
+    },
+    "kadaster": {
+      "nl": "Bron: Kadaster",
+      "en": "Source: Kadaster"
+    },
+    "osm": {
+      "nl": "© OpenStreetMap-bijdragers, OpenFreeMap",
+      "en": "© OpenStreetMap contributors, OpenFreeMap"
+    }
+  },
+  "layers": [
+    {
+      "id": "pop",
+      "field": "pop",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "count",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "people",
+      "labels": {
+        "nl": "Inwoners",
+        "en": "Residents"
+      }
+    },
+    {
+      "id": "density",
+      "field": "density",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "per km2",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "people",
+      "labels": {
+        "nl": "Bevolkingsdichtheid",
+        "en": "Population density"
+      }
+    },
+    {
+      "id": "p_0_15",
+      "field": "p_0_15",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "people",
+      "labels": {
+        "nl": "Kinderen (0 tot 15 jaar)",
+        "en": "Children (0 to 15)"
+      }
+    },
+    {
+      "id": "p_65plus",
+      "field": "p_65plus",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "people",
+      "labels": {
+        "nl": "65-plussers",
+        "en": "Aged 65 and over"
+      }
+    },
+    {
+      "id": "hh",
+      "field": "hh",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "count",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "households",
+      "labels": {
+        "nl": "Huishoudens",
+        "en": "Households"
+      }
+    },
+    {
+      "id": "hh_size",
+      "field": "hh_size",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "persons",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "households",
+      "labels": {
+        "nl": "Gemiddelde huishoudensgrootte",
+        "en": "Average household size"
+      }
+    },
+    {
+      "id": "p_single",
+      "field": "p_single",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "households",
+      "labels": {
+        "nl": "Eenpersoonshuishoudens",
+        "en": "Single-person households"
+      }
+    },
+    {
+      "id": "woz",
+      "field": "woz",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "k EUR",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "housing",
+      "labels": {
+        "nl": "Gemiddelde WOZ-waarde",
+        "en": "Average WOZ home value"
+      }
+    },
+    {
+      "id": "p_pre1945",
+      "field": "p_pre1945",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "housing",
+      "labels": {
+        "nl": "Woningen gebouwd voor 1945",
+        "en": "Homes built before 1945"
+      }
+    },
+    {
+      "id": "d_train",
+      "field": "d_train",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "km",
+      "year": {
+        "hex": "2024",
+        "admin": "2025"
+      },
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "access",
+      "labels": {
+        "nl": "Afstand tot treinstation",
+        "en": "Distance to train station"
+      }
+    },
+    {
+      "id": "income",
+      "field": "income",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "k EUR",
+      "year": 2023,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "income",
+      "labels": {
+        "nl": "Gemiddeld gestandaardiseerd huishoudinkomen",
+        "en": "Average standardised household income"
+      }
+    },
+    {
+      "id": "p_low40",
+      "field": "p_low40",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2023,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "income",
+      "labels": {
+        "nl": "Huishoudens in laagste 40% inkomen",
+        "en": "Households in bottom 40% income"
+      }
+    },
+    {
+      "id": "p_top20",
+      "field": "p_top20",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2023,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "income",
+      "labels": {
+        "nl": "Huishoudens in hoogste 20% inkomen",
+        "en": "Households in top 20% income"
+      }
+    },
+    {
+      "id": "p_solar",
+      "field": "p_solar",
+      "levels": [
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "energy",
+      "labels": {
+        "nl": "Woningen met zonnestroom",
+        "en": "Homes with solar panels"
+      }
+    },
+    {
+      "id": "p_nogas",
+      "field": "p_nogas",
+      "levels": [
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2025,
+      "source": "cbs",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "energy",
+      "labels": {
+        "nl": "Aardgasvrije woningen",
+        "en": "Gas-free homes"
+      }
+    },
+    {
+      "id": "elev_med",
+      "field": "elev_med",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "m NAP",
+      "year": "2020-2022",
+      "source": "ahn",
+      "scale": "fixed",
+      "palette": "div",
+      "group": "terrain",
+      "labels": {
+        "nl": "Mediane hoogte",
+        "en": "Median elevation"
+      },
+      "breaks": [
+        -6,
+        -4,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        5,
+        10,
+        25,
+        50,
+        100,
+        200
+      ]
+    },
+    {
+      "id": "p_below_nap",
+      "field": "p_below_nap",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": "2020-2022",
+      "source": "ahn",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "terrain",
+      "labels": {
+        "nl": "Oppervlak onder NAP",
+        "en": "Area below sea level (NAP)"
+      }
+    },
+    {
+      "id": "lu_built",
+      "field": "lu_built",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2022,
+      "source": "cbs_bbg",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "landuse",
+      "labels": {
+        "nl": "Bebouwd terrein",
+        "en": "Built-up land"
+      }
+    },
+    {
+      "id": "lu_agri",
+      "field": "lu_agri",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2022,
+      "source": "cbs_bbg",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "landuse",
+      "labels": {
+        "nl": "Agrarisch terrein",
+        "en": "Agricultural land"
+      }
+    },
+    {
+      "id": "lu_nature",
+      "field": "lu_nature",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "%",
+      "year": 2022,
+      "source": "cbs_bbg",
+      "scale": "quantile",
+      "palette": "seq",
+      "group": "landuse",
+      "labels": {
+        "nl": "Bos en natuur",
+        "en": "Forest and nature"
+      }
+    },
+    {
+      "id": "lbm",
+      "field": "lbm",
+      "levels": [
+        "h81",
+        "h9",
+        "h1",
+        "gm",
+        "wk",
+        "bu"
+      ],
+      "unit": "score",
+      "year": 2024,
+      "source": "lbm",
+      "scale": "fixed",
+      "palette": "div",
+      "group": "liveability",
+      "labels": {
+        "nl": "Leefbaarometer",
+        "en": "Leefbaarometer liveability score"
+      },
+      "breaks": [
+        3.67,
+        3.74,
+        3.81,
+        3.93,
+        3.99,
+        4.11,
+        4.19,
+        4.27
+      ],
+      "class_labels": [
+        {
+          "nl": "Zeer onvoldoende",
+          "en": "Very poor"
+        },
+        {
+          "nl": "Ruim onvoldoende",
+          "en": "Poor"
+        },
+        {
+          "nl": "Onvoldoende",
+          "en": "Insufficient"
+        },
+        {
+          "nl": "Zwak",
+          "en": "Weak"
+        },
+        {
+          "nl": "Voldoende",
+          "en": "Sufficient"
+        },
+        {
+          "nl": "Ruim voldoende",
+          "en": "More than sufficient"
+        },
+        {
+          "nl": "Goed",
+          "en": "Good"
+        },
+        {
+          "nl": "Zeer goed",
+          "en": "Very good"
+        },
+        {
+          "nl": "Uitstekend",
+          "en": "Excellent"
+        }
+      ]
+    }
+  ]
+}
