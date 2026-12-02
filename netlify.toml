@@ -7,7 +7,7 @@
   # and the pnpm pin live); publish is relative to base. Header paths below
   # are URL paths of the published site and do not depend on base.
   base = "site"
-  command = "corepack enable && pnpm install --frozen-lockfile && pnpm build"
+  command = "npx -y pnpm@11.1.1 install --frozen-lockfile && npx -y pnpm@11.1.1 build"
   publish = "dist"
 
 [build.environment]
