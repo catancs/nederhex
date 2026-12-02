@@ -8,6 +8,7 @@ import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
 import { loadPlace, placeLayers, placeProps } from "./place";
+import { loadWithRetry } from "./placeLoad";
 import type { Names } from "./data/store";
 import { loadSearch } from "./searchData";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
@@ -182,45 +183,27 @@ async function boot(root: HTMLElement) {
       lastProps = { level: sel.level, id: sel.id, layer, props: now };
       return emit({ level, id: sel.id, props: now });
     }
-    let shownLoading = false;
-    for (let attempt = 1; attempt <= TRIES; attempt++) {
-      let props: Props | null;
-      try {
-        const p = loadPlace(data, contract, sel.level, sel.id, layer);
-        // a place whose files are in resolves at once: no loading flash on the card
-        if (!shownLoading) {
-          const quick = await Promise.race([p.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), 60))]);
-          if (gen !== selGen) return;
-          if (!quick) {
-            shownLoading = true;
-            emit({ level, id: sel.id, props: null });
-          }
-        }
-        props = await p;
-      } catch {
-        // a file failed to load: pause, then retry a bounded number of times
-        if (gen !== selGen) return;
-        if (attempt === TRIES) return emit({ level, id: sel.id, props: null, unavailable: true });
-        // a fast failure skipped the loading state above: show it while waiting to retry
-        if (!shownLoading) {
-          shownLoading = true;
-          emit({ level, id: sel.id, props: null });
-        }
-        await new Promise((r) => setTimeout(r, 1500));
-        if (gen !== selGen) return;
-        continue;
-      }
-      if (gen !== selGen) return; // the selection or layer changed meanwhile
-      if (!props) {
-        if (ADMIN_LEVELS.includes(level)) store.set({ selected: null }); // a stale area code
-        else emit({ level, id: sel.id, props: null, unavailable: true });
-        return;
-      }
-      lastProps = { level: sel.level, id: sel.id, layer, props };
-      names ??= await data.names().catch(() => null);
-      if (gen !== selGen) return;
-      return emit({ level, id: sel.id, props });
+    const r = await loadWithRetry({
+      load: () => loadPlace(data, contract, sel.level, sel.id, layer),
+      tries: TRIES,
+      quickMs: 60,
+      waitMs: 1500,
+      sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+      stale: () => gen !== selGen, // the selection or layer changed meanwhile
+      loading: () => emit({ level, id: sel.id, props: null }),
+    });
+    if (!r) return;
+    if ("failed" in r) return emit({ level, id: sel.id, props: null, unavailable: true });
+    const props = r.value;
+    if (!props) {
+      if (ADMIN_LEVELS.includes(level)) store.set({ selected: null }); // a stale area code
+      else emit({ level, id: sel.id, props: null, unavailable: true });
+      return;
     }
+    lastProps = { level: sel.level, id: sel.id, layer, props };
+    names ??= await data.names().catch(() => null);
+    if (gen !== selGen) return;
+    return emit({ level, id: sel.id, props });
   }
 
   store.subscribe((view, prev) => {
