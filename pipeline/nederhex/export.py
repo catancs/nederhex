@@ -592,12 +592,41 @@ def _files(root: Path) -> list[str]:
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, owned by someone else
+    except OSError:
+        return False
+    return True
+
+
+def remove_stale_builds(site: Path) -> list[Path]:
+    """Remove `.building-<pid>` dirs left by an export that crashed (its pid is
+    gone, or the suffix is not a pid). A dir of a live process is kept: it may
+    be a concurrent export. Returns the removed dirs."""
+    removed = []
+    for p in Path(site).glob(".building-*"):
+        if not p.is_dir():
+            continue
+        suffix = p.name[len(".building-"):]
+        if suffix.isdigit() and (int(suffix) == os.getpid() or _pid_alive(int(suffix))):
+            continue
+        shutil.rmtree(p, ignore_errors=True)
+        removed.append(p)
+    return removed
+
+
 def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[dict],
                     files: dict[str, object], tiles: bool = True) -> Path:
     """Write the hash dir and current.json under `site`; `files` maps extra
     file names to a JSON-able object or a Path to copy. Returns the hash dir."""
     site = Path(site)
     site.mkdir(parents=True, exist_ok=True)
+    remove_stale_builds(site)
     tmp = site / f".building-{os.getpid()}"
     if tmp.exists():
         shutil.rmtree(tmp)

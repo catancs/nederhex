@@ -417,3 +417,26 @@ def test_per_layer_stats_reassemble(tmp_path):
     for layer in stats:
         assert (out / index["stats"].replace("{layer}", layer)).is_file()
     assert "stats/density.json" in (out / "files.txt").read_text().split()
+
+
+def test_stale_building_dirs_removed(tmp_path):
+    site = tmp_path / "site"
+    site.mkdir()
+    stale = site / ".building-99999999"  # left by a crashed export (no such pid)
+    (stale / "hex").mkdir(parents=True)
+    (stale / "hex" / "h81.ids.bin").write_bytes(b"x")
+    other = site / ".building-notapid"
+    other.mkdir()
+    out = _build(tmp_path, _tiny_levels())
+    assert not stale.exists() and not other.exists()
+    assert sorted(p.name for p in site.iterdir()) == sorted([out.name, "current.json"])
+
+
+def test_live_building_dir_of_another_export_kept(tmp_path):
+    import os
+    site = tmp_path / "site"
+    site.mkdir()
+    live = site / f".building-{os.getppid()}"  # a running process: maybe a concurrent export
+    live.mkdir()
+    _build(tmp_path, _tiny_levels())
+    assert live.exists()
