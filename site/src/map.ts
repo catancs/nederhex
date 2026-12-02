@@ -548,6 +548,49 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     },
   });
 
+  /**
+   * Hex geometry (the level's id file, projected in the worker) failed: its
+   * tiles errored, and MapLibre never requests an errored tile again while it
+   * stays in view. The level on screen is retried on the same capped ladder
+   * as the value files (its own timer, keyed by level); once it is ready the
+   * source's tiles are requested again. If the first screen's level still
+   * fails after the last retry, `firstPaint` rejects (the app's error state).
+   */
+  const geomRetry = createRetry({
+    schedule: (fn, ms) => {
+      const t = window.setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    },
+    retry: () => sync(),
+    giveUp: (level) => {
+      if (!painted && modeOf(current) === "hexes" && level === levelAt("hexes", map.getZoom())) {
+        rejectFirst(new Error(`hex geometry ${level} could not be loaded`));
+      }
+    },
+  });
+  /** Levels whose last geometry attempt failed (their tiles errored). */
+  const geomFailed = new Set<LevelId>();
+  /** The prepare attempt each level's outcome is already counted for (sync runs on every zoom frame). */
+  const geomWatched: Partial<Record<LevelId, Promise<void>>> = {};
+  function prepareGeom(l: LevelId) {
+    const p = store.prepareHex(l);
+    if (geomWatched[l] === p) return;
+    geomWatched[l] = p;
+    p.then(
+      () => {
+        geomRetry.succeeded(l);
+        if (!geomFailed.delete(l)) return;
+        // same template: MapLibre treats it as changed data and requests every tile again, errored ones too
+        const src = map.getSource(sourceOf(l)) as maplibregl.VectorTileSource | undefined;
+        src?.setTiles([`nxhex://${l}/{z}/{x}/{y}`]);
+      },
+      () => {
+        geomFailed.add(l);
+        if (modeOf(current) === "hexes" && onScreen(l, map.getZoom())) geomRetry.failed(l);
+      },
+    );
+  }
+
   /** Whether a level's values, sparse flags and stats for a layer are all in memory. */
   const valuesIn = (l: LevelId, layer: Layer) =>
     store.valueAt(l, layer.id, 0) !== undefined &&
@@ -585,8 +628,11 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         if (onScreen(l, z)) shown.push(p);
       }
     }
-    // the next hex level's polygons are prepared in the worker before its band is reached
-    if (modeOf(current) === "hexes") for (const l of HEX_LEVELS) if (near(l, z)) void store.prepareHex(l).catch(() => undefined);
+    // the next hex level's polygons are prepared in the worker before its band is reached;
+    // a level whose geometry failed waits for its retry timer on idle-time syncs
+    if (modeOf(current) === "hexes") {
+      for (const l of HEX_LEVELS) if (near(l, z) && !(auto && geomRetry.count(l) > 0)) prepareGeom(l);
+    }
     return shown;
   }
 
@@ -794,6 +840,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     if (painted || !loaded) return;
     const lvl = levelAt(modeOf(current), map.getZoom());
     if (applied[lvl] !== layerOf(current).id || !hasSource(lvl) || !map.isSourceLoaded(sourceOf(lvl))) return;
+    if (geomFailed.has(lvl)) return; // its tiles errored: "loaded" for MapLibre, but nothing is drawn
     painted = true;
     map.off("render", checkFirstPaint);
     performance.mark("nx-first-hex");

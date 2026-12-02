@@ -114,6 +114,12 @@ export interface StoreOptions {
    * fails like any other (callers retry it). Default 10000; 0 turns it off.
    */
   timeoutMs?: number;
+  /**
+   * A geometry worker that has requests waiting and has not answered any
+   * message for this many ms is dropped: its requests (and later ones) are
+   * answered on the main thread. Default 10000.
+   */
+  workerTimeoutMs?: number;
 }
 
 export interface Store {
@@ -125,6 +131,8 @@ export interface Store {
   /** Per-feature 0/1 sparse flags, or null for levels without a bitset. */
   sparse(level: string): Promise<Uint8Array | null>;
   names(): Promise<Names>;
+  /** A JSON file of the hash dir (after init), under the same deadline as the data files. */
+  json<T = unknown>(path: string): Promise<T>;
   hexCollection(level: string): Promise<HexCollection>;
   /**
    * Fetches (and for hex levels builds polygons of) the items of each queue
@@ -308,6 +316,8 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       return (await (await get(url(idx.names))).json()) as Names;
     });
 
+  const json = async <T>(path: string): Promise<T> => (await (await get(url(path))).json()) as T;
+
   // geometry: one lazily created worker for all levels, main-thread fallback
   let factory: (() => WorkerLike) | null | undefined = opts.createWorker;
   let worker: WorkerLike | null = null;
@@ -315,6 +325,18 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
   let seq = 0;
   /** In-flight worker requests: `done` takes the reply, `fallback` answers on the main thread. */
   const pending = new Map<number, { done: (data: Record<string, unknown>) => void; fallback: () => void }>();
+  const workerTimeoutMs = opts.workerTimeoutMs ?? 10000;
+  /** Deadline for the worker's next answer while requests wait (see `workerTimeoutMs`). */
+  let silence: ReturnType<typeof setTimeout> | null = null;
+  const armSilence = () => {
+    if (silence) clearTimeout(silence);
+    silence = null;
+    if (!pending.size || !workerTimeoutMs) return;
+    silence = setTimeout(() => {
+      silence = null;
+      if (pending.size) dropWorker(); // never answered: build on the main thread instead
+    }, workerTimeoutMs);
+  };
   const mainGeoms = new Map<string, HexLevelGeom>();
   const mainGeom = async (level: string): Promise<HexLevelGeom> => {
     let g = mainGeoms.get(level);
@@ -332,6 +354,8 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     } catch {
       // already gone
     }
+    if (silence) clearTimeout(silence);
+    silence = null;
     for (const [id, p] of pending) {
       pending.delete(id);
       p.fallback();
@@ -353,6 +377,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       const p = pending.get(data.id);
       if (!p) return;
       pending.delete(data.id);
+      armSilence(); // it answered: the deadline starts again for what still waits
       if (data.error) p.fallback();
       else p.done(data);
     };
@@ -376,6 +401,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
           .then(resolve, reject);
       };
       pending.set(id, { done: (d) => resolve(done(d)), fallback: viaMain });
+      if (!silence) armSilence();
       try {
         w.postMessage({ ...msg, id }, transfer);
       } catch {
@@ -523,6 +549,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
     values,
     sparse,
     names,
+    json,
     hexCollection,
     prefetch,
     abortPrefetch() {

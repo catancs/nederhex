@@ -360,6 +360,82 @@ describe("store", () => {
     await expect(again).resolves.toBeInstanceOf(Float64Array);
   });
 
+  it("json() reads a file of the hash dir under the same deadline as the data files", async () => {
+    const f = fixtureFetch((u) => u.endsWith("layers.json"));
+    let aborted = 0;
+    const stalling = ((input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        f.fetch(input, init).then(resolve, reject);
+        init?.signal?.addEventListener("abort", () => {
+          aborted++;
+          reject(new DOMException("aborted", "AbortError"));
+        });
+      })) as typeof fetch;
+    const store = createStore("/", { fetch: stalling, timeoutMs: 30 });
+    const idx = await store.init();
+    await expect(store.json("layers.json")).rejects.toThrow();
+    expect(aborted).toBe(1);
+    // an answered file parses; a missing one rejects instead of parsing an error page
+    expect(await store.json<{ version: string }>("index.json")).toEqual(idx);
+    await expect(store.json("nope.json")).rejects.toThrow(/404/);
+  });
+
+  it("a geometry worker that never answers is dropped and the level is built on the main thread", async () => {
+    const plain = createStore("/", { fetch: fixtureFetch().fetch });
+    const [x, y] = [65, 42];
+    const main = new Uint8Array(await plain.hexTile("h81", 7, x, y));
+    let posted = 0;
+    let terminated = 0;
+    class SilentWorker implements WorkerLike {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      postMessage() {
+        posted++;
+      }
+      terminate() {
+        terminated++;
+      }
+    }
+    const store = createStore("/", { fetch: fixtureFetch().fetch, createWorker: () => new SilentWorker(), workerTimeoutMs: 30 });
+    const tile = new Uint8Array(await store.hexTile("h81", 7, x, y));
+    expect(posted).toBe(1);
+    expect(terminated).toBe(1);
+    expect(store.geometryMode()).toBe("main");
+    expect(Array.from(tile)).toEqual(Array.from(main));
+    // later requests go straight to the main thread
+    await store.prepareHex("h9");
+    expect(posted).toBe(1);
+  });
+
+  it("a worker that keeps answering is not dropped while a long queue waits", async () => {
+    let terminated = 0;
+    class SlowWorker implements WorkerLike {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      private queue: number[] = [];
+      postMessage(msg: { id: number }) {
+        this.queue.push(msg.id);
+        if (this.queue.length === 1) this.next();
+      }
+      private next() {
+        // each answer takes 20 ms, the deadline is 50 ms, 5 requests take 100 ms in all
+        setTimeout(() => {
+          const id = this.queue.shift()!;
+          this.onmessage?.({ data: { id, ok: true, tile: new ArrayBuffer(0) } } as MessageEvent);
+          if (this.queue.length) this.next();
+        }, 20);
+      }
+      terminate() {
+        terminated++;
+      }
+    }
+    const store = createStore("/", { fetch: fixtureFetch().fetch, createWorker: () => new SlowWorker(), workerTimeoutMs: 50 });
+    await store.prepareHex("h81");
+    await Promise.all([1, 2, 3, 4, 5].map((i) => store.hexTile("h81", 7, 60 + i, 42)));
+    expect(terminated).toBe(0);
+    expect(store.geometryMode()).toBe("worker");
+  });
+
   it("hex tiles: built in the worker when there is one, on the main thread otherwise, same bytes", async () => {
     const { hexTile: encode, prepareHexLevel, tileOf } = await import("./hextiles");
     const { hexPolygon } = await import("./hexgeom");
