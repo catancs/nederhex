@@ -22,10 +22,14 @@ import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
 import { mountPerfOverlay } from "./ui/perfOverlay";
 import { DEFAULT_LAYER, DEFAULT_ZOOM, formatHash, parseHash } from "./urlstate";
+import { startWatchdog } from "./watchdog";
 
 /** Resolved at the first frame that draws our data (for the performance harness, in production too). */
 let resolveReady: () => void = () => undefined;
-(window as unknown as { __nxReady: Promise<void> }).__nxReady = new Promise<void>((r) => (resolveReady = r));
+const nxReady = new Promise<void>((r) => (resolveReady = r));
+(window as unknown as { __nxReady: Promise<void> }).__nxReady = nxReady;
+/** Set once the error message is shown: boot stops before it would draw the shell over it. */
+let fatal = false;
 
 async function boot(root: HTMLElement) {
   root.setAttribute("aria-busy", "true");
@@ -55,8 +59,9 @@ async function boot(root: HTMLElement) {
     let p = statsLoads.get(layerId);
     if (!p) {
       const path = index.stats ? index.stats.replace("{layer}", layerId) : "stats.json";
-      p = fetch(data.url(path))
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${path}: HTTP ${r.status}`))))
+      // under the store's deadline: a stalled file fails (flat colours until a retry) instead of blocking boot
+      p = data
+        .json(path)
         .then((j: unknown) => {
           if (!j || typeof j !== "object") throw new Error(`${path}: not an object`);
           if (index.stats) stats[layerId] = j as Stats[string];
@@ -71,9 +76,10 @@ async function boot(root: HTMLElement) {
     return p;
   }
   const firstStats = statsFor(guessLayer);
-  const contract = (await (await fetch(data.url("layers.json"))).json()) as LayersFile;
+  const contract = await data.json<LayersFile>("layers.json");
   const layers = contract.layers;
   await firstStats;
+  if (fatal) return; // the watchdog gave up meanwhile
 
   const searchUrl = data.url("search.json");
   // `#about` is a page over the map, not map state: boot the default view under it
@@ -285,8 +291,8 @@ async function boot(root: HTMLElement) {
   const idle = (cb: () => void) =>
     "requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 3000 }) : setTimeout(cb, 200);
   idle(() => {
-    fetch(data.url("stats.json"))
-      .then((r) => (r.ok ? r.json() : null))
+    data
+      .json<Stats>("stats.json")
       .then((all: Stats | null) => {
         if (!all) return;
         for (const [k, v] of Object.entries(all)) stats[k] ??= v;
@@ -297,13 +303,41 @@ async function boot(root: HTMLElement) {
 }
 
 const root = document.getElementById("app")!;
-mountPerfOverlay();
-boot(root).catch((err) => {
+
+/** The app's error state ("could not be loaded, reload"), shown at most once. */
+function showError(err: unknown) {
   console.error(err);
+  if (fatal) return;
+  fatal = true;
   root.removeAttribute("aria-busy");
   root.replaceChildren();
   const p = document.createElement("p");
   p.className = "fatal";
   p.textContent = t("app.error");
   root.append(p);
+}
+
+// Safety net: every data request has a deadline and failed files are retried a
+// bounded number of times, but whatever still keeps the first screen from
+// drawing ends in the error message, never in a blank map.
+const FIRST_PAINT_DEADLINE_MS = 20000;
+const watchdog = startWatchdog({
+  ms: FIRST_PAINT_DEADLINE_MS,
+  fire: () => showError(new Error(`no first paint after ${FIRST_PAINT_DEADLINE_MS / 1000} s`)),
+  schedule: (fn, ms) => {
+    const h = setTimeout(fn, ms);
+    return () => clearTimeout(h);
+  },
+  hidden: () => document.hidden,
+  onVisible: (fn) => {
+    const on = () => {
+      if (!document.hidden) fn();
+    };
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  },
 });
+void nxReady.then(() => watchdog.done());
+
+mountPerfOverlay();
+boot(root).catch(showError);
