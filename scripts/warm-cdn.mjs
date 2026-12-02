@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Warm the CDN edge cache with the current data version.
 //
-//   node scripts/warm-cdn.mjs --base https://nederhex.netlify.app [--concurrency 16] [--passes 1]
+//   node scripts/warm-cdn.mjs --base https://nederhex.netlify.app [--match REGEX] [--concurrency 4] [--passes 1]
 //
 // Reads data/current.json, then index.json and files.txt in the version dir,
 // and fetches every listed file once (GET, body read and discarded) with a
@@ -10,6 +10,11 @@
 // `cache-status` (hit / miss) per pass. Run it with --passes 2 to see the
 // second pass hit. The edge cache is per point of presence: this warms the
 // one nearest to where the script runs.
+//
+// Careful: all ~6,300 files twice at concurrency 16 from one IP (2026-12-02)
+// got that IP's TLS connections to *.netlify.app refused for a while (rate
+// limiting). Default concurrency is 4; use --match to warm only what a first
+// visit needs, e.g. --match '^(index|layers|names|stats|hex/|values/(h81|h9|h1|gm)/|tiles/[4-9]/)'.
 
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -17,7 +22,8 @@ const opt = (name, dflt) => {
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[i + 1] : dflt;
 };
 const BASE = (opt("base", "https://nederhex.netlify.app") ?? "").replace(/\/+$/, "") + "/";
-const CONCURRENCY = Number(opt("concurrency", "16"));
+const CONCURRENCY = Number(opt("concurrency", "4"));
+const MATCH = opt("match", null) ? new RegExp(opt("match")) : null;
 const PASSES = Number(opt("passes", "1"));
 const HEADERS = {
   "accept-encoding": "gzip, deflate, br, zstd",
@@ -36,8 +42,24 @@ async function getText(url) {
   return r.text();
 }
 
+const RETRIES = 3;
+/** GET with a few retries on network errors and 5xx (the edge resets some connections under load). */
+async function fetchRetry(url) {
+  for (let tries = 1; ; tries++) {
+    try {
+      const r = await fetch(url, { headers: HEADERS });
+      const body = await r.arrayBuffer();
+      if (r.status >= 500 && tries < RETRIES) throw new Error(`HTTP ${r.status}`);
+      return { r, body, tries };
+    } catch (e) {
+      if (tries >= RETRIES) throw e;
+      await new Promise((res) => setTimeout(res, 500 * 2 ** (tries - 1)));
+    }
+  }
+}
+
 async function pass(urls) {
-  const counts = { hit: 0, miss: 0, none: 0, failed: 0, bytes: 0 };
+  const counts = { hit: 0, miss: 0, none: 0, failed: 0, retried: 0, bytes: 0 };
   const encodings = {};
   const failures = [];
   let next = 0;
@@ -46,8 +68,8 @@ async function pass(urls) {
     while (next < urls.length) {
       const url = urls[next++];
       try {
-        const r = await fetch(url, { headers: HEADERS });
-        const body = await r.arrayBuffer();
+        const { r, body, tries } = await fetchRetry(url);
+        counts.retried += tries - 1;
         if (!r.ok) {
           counts.failed++;
           failures.push(`${r.status} ${url}`);
@@ -73,16 +95,17 @@ async function main() {
   const index = JSON.parse(await getText(new URL("index.json", dir).href));
   if (index.version !== current.version) throw new Error(`index.json version ${index.version} != current ${current.version}`);
   const listed = (await getText(new URL("files.txt", dir).href)).split("\n").map((s) => s.trim()).filter(Boolean);
-  const urls = [...new Set(listed)].map((p) => new URL(p, dir).href);
-  console.log(`version ${current.version}: ${urls.length} files, concurrency ${CONCURRENCY}`);
+  const picked = [...new Set(listed)].filter((p) => !MATCH || MATCH.test(p));
+  const urls = picked.map((p) => new URL(p, dir).href);
+  console.log(`version ${current.version}: ${urls.length} of ${listed.length} files, concurrency ${CONCURRENCY}`);
   const passes = [];
   for (let i = 1; i <= PASSES; i++) {
     const r = await pass(urls);
     passes.push(r);
     const rate = r.hit + r.miss ? ((100 * r.hit) / (r.hit + r.miss)).toFixed(1) : "0";
     console.log(
-      `pass ${i}: hit ${r.hit}, miss ${r.miss}, no cache-status ${r.none}, failed ${r.failed} ` +
-        `(${rate}% hits), ${(r.bytes / 1e6).toFixed(1)} MB in ${r.seconds.toFixed(1)} s, encodings ${JSON.stringify(r.encodings)}`,
+      `pass ${i}: hit ${r.hit}, miss ${r.miss}, no cache-status ${r.none}, failed ${r.failed}, retries ${r.retried} ` +
+        `(${rate}% hits), ${(r.bytes / 1e6).toFixed(1)} MB decoded in ${r.seconds.toFixed(1)} s, encodings ${JSON.stringify(r.encodings)}`,
     );
     for (const f of r.failures) console.log(`  failed: ${f}`);
   }
