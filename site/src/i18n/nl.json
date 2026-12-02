@@ -75,7 +75,7 @@
   "extremes.top": "Hoogste",
   "extremes.bottom": "Laagste",
   "search.label": "Zoek een plek",
-  "search.placeholder": "Zoek een gemeente, wijk of plaats",
+  "search.placeholder": "Zoek gemeente, wijk of plaats",
   "search.none": "Geen plekken gevonden",
   "search.in": "{level} in {gm}",
   "search.open": "Zoeken",
