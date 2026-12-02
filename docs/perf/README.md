@@ -143,3 +143,44 @@ Reading the numbers:
 - **Layer switch at h1 regressed: 565 ms against 314 ms.** The harness switches right after the zoom settles, before the idle prefetch has reached `values/h1/income.bin`, so the switch waits for that 73 KB file. `.bin` is served as `application/octet-stream`, which Netlify does not compress. A trace on the draft shows where the time goes: hash handling 25 ms; a 120 ms task right after, most likely clearing the 36k h1 states (`clearStates`); waiting for the file to about +300 ms; writing the states 118 ms; then two frames of `updatePaintArrays` of about 50 ms each. Even with 6 s for prefetch, the file was still not in (the prefetch is serial and was still on h9). The z7 switch, where every file is small, is 233 ms against 315 ms.
 - **Compressing `.bin`.** A second draft served `.bin` as `application/x-binary`, which Netlify compresses with brotli (h1 values go from 73 KB to 38 KB, h1 ids from 146 KB to 65 KB). Results are in `after-draft-binbr-2026-12-02.json`, 3 Fast 4G runs: first hex 1236 ms, own first-paint data 7.4 KB, zoom drawn 245 ms, switch drawn 506 ms (against 565 ms).
 - **Edge cache.** Netlify answers from many cache nodes per point of presence, and each node caches on its own. Even after a full warm-up pass, repeated requests to the same URL hit only about 2 to 3 times in 10. Warming from one client therefore helps little, and the runs above are close to cold-edge numbers.
+
+## After Task 5: fast layer switch (draft deploy 2026-12-02)
+
+`after-t5-2026-12-02.json` was measured on the draft deploy https://6b1061627a3cd64923aac63e--nederhex.netlify.app, built from the Task 5 branch, with the same harness: 3 Fast 4G runs, 1 Slow 4G run, Lighthouse 3 times. The `.bin` files now go out brotli-compressed (`application/x-binary`): h1 income is 16 KB on the wire instead of 73 KB.
+
+| Metric | Baseline (live) | T4 draft | **T5 draft** |
+|---|---|---|---|
+| layer switch at z10.2, drawn (`switch_drawn_ms`), Fast 4G | 314 (idle) | 565 (564 to 879) | **237 (236 to 405)** |
+| layer switch at z10.2, idle, Fast 4G | 314 | 566 | 272 (269 to 282) |
+| layer switch at z7, drawn / idle, Fast 4G | 315 (idle) | 233 / 233 | **27 / 42** |
+| layer switch at z10.2, drawn, Slow 4G | 318 (idle) | 1636 | **712** |
+| layer switch at z7, drawn, Slow 4G | 319 (idle) | 628 | 38 |
+| first_hex_ms, Fast 4G | 3893 | 1271 | 1336 (1221 to 1393) |
+| zoom z7 to z10.2, drawn, Fast 4G | not measurable | 238 (237 to 323) | 300 (269 to 527) |
+| zoom z7 to z10.2, idle, Fast 4G | 910 | 483 | 581 (541 to 611) |
+| own data on first paint | 228 KB in 7 | 9.3 KB in 8 | 7.4 KB in 8 |
+| own data by first idle | 228 KB in 7 | 226 KB in 18 | 185 KB in 29 |
+| Lighthouse mobile score (median) | 100 | 97 | 99 (99, 99, 99) |
+| Lighthouse TBT (median) | 3 to 83 | 188 (490, 103, 188) | 107 (109, 107, 93) |
+
+The harness switches about half a second after the zoom settles, before the prefetch can have fetched `values/h1/income.bin` (income is 11th in the layer list), so this is a cold switch: one request (165 ms emulated latency plus about 20 ms transfer) and about 25 ms of main-thread work. With the values already in memory (6 s after load) a switch at z10.5 is drawn in about 50 ms, against 313 to 321 ms before.
+
+Same-server comparison (built locally, served by a static server that brotli-compresses like Netlify, 3 Fast 4G runs each):
+
+| Metric | T4 head | T5 |
+|---|---|---|
+| switch drawn at z10.2 | 571 (554 to 582) | 238 (235 to 238) |
+| switch drawn at z7 | 234 | 46 |
+| zoom drawn z7 to z10.2 | 268 (268 to 273) | 268 (268 to 300) |
+| Lighthouse TBT (localhost) | not run | 22 (21 to 25), score 100 |
+
+The zoom numbers are the same build for build; the draft's zoom median (300 against 238) is within the run-to-run and edge spread seen before. Its "own data during the zoom" is higher (70 KB against 16.5 KB) because the prefetch of other layers is now in flight during the zoom and is counted.
+
+What changed (see `site/src/map.ts`):
+
+- **No tile re-layout on a switch.** A level's `fill-color` used to be set per layer. It is data-driven (feature state), so each change made MapLibre re-lay out every tile of the source and re-apply all 36k feature states per tile: about 300 ms of the switch even with the values in memory. Each level now has one expression with a branch per layer (`fillColourAll`), picked by a feature state `l`; each branch is exactly the old single-layer expression, so the colours are unchanged. It changes only when statistics arrive (all layers at once, at idle after the first screen).
+- **No double write.** A switch no longer clears 36k states before the file arrives. While the file is pending, the level's fill and sparse opacity is dimmed (one camera-only paint change, no re-layout); the values overwrite the old ones on arrival, and a failed load clears the level instead (the `k = -1` writes, never `removeFeatureState`).
+- **View first, rest at idle.** h1 and bu (over 5,000 places) write the places in view at once and the rest in idle slices of about 8 ms, cancelled by the next switch. Places that come into view before their turn are written before the frame. The same queue writes prefetched levels at idle, which were 100 ms tasks before.
+- **Prefetch order.** Two lanes: the other layers of the levels on screen (layer list order), and the active layer at adjacent and other levels. On a switch that waits for a file, the prefetch pauses and its own requests in flight are aborted, so the file gets the whole connection.
+
+Lighthouse TBT is down from 188 to 107 ms but not below 100. The remaining long tasks (70 to 140 ms, "other", in the bundle) sit around the first map frame and also appear on localhost, where they fall after Lighthouse's TTI. On the draft the idle-time prefetch keeps the network busy longer, so TTI moves past them.
