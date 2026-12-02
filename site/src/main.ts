@@ -11,6 +11,7 @@ import { loadPlace, placeLayers, placeProps } from "./place";
 import { loadWithRetry } from "./placeLoad";
 import type { Names } from "./data/store";
 import { loadSearch } from "./searchData";
+import { yearFor } from "./layers";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import { ADMIN_LEVELS, type LayersFile, type LevelId, type Stats } from "./types";
 import { createAttribution } from "./ui/attribution";
@@ -283,6 +284,63 @@ async function boot(root: HTMLElement) {
     sheet,
   };
   mountPanel(app, () => loadSearch(searchUrl));
+
+  /* After the first frame: share button and first-visit hint -------------- */
+
+  /** Name of the selected place for the share text (an area's own name, or the municipality a hex lies in). */
+  let placeName: string | null = null;
+  selectListeners.add((s) => {
+    const p = s?.props;
+    const str = (k: string) => (p && typeof p[k] === "string" && p[k] ? String(p[k]) : "");
+    placeName = p ? str("name") || str("gm_name") || null : null;
+  });
+  function mountAfterReady() {
+    // loaded only now, so neither adds to the first screen
+    void import("./ui/share")
+      .then(({ mountShare }) =>
+        mountShare(brand.shareSlot, {
+          context() {
+            const view = store.get();
+            const layer = layerOf(view);
+            const a = contract.attribution[layer.source];
+            return {
+              lang: view.lang,
+              layerLabel: label(layer.labels),
+              year: Number(yearFor(layer, map.visibleLevel())),
+              sourceLabel: a ? label(a) : layer.source,
+              place: view.selected ? placeName : null,
+              href: location.origin + location.pathname + location.search + formatHash(view),
+            };
+          },
+          onLang: (fn) => langListeners.add(fn),
+        }),
+      )
+      .catch(() => undefined);
+    void import("./ui/hint")
+      .then(({ mountHint, localStore }) => {
+        const narrow = window.matchMedia("(max-width: 760px)").matches;
+        // phones: over the map just above the sheet, near the search button; desktop: under the search field
+        mountHint(narrow ? shell.overlay : shell.slots.search, localStore(), (dismiss) => {
+          const m = map.map;
+          m.on("click", dismiss);
+          m.on("zoomstart", dismiss);
+          const unsub = store.subscribe((v, prev) => {
+            if (v.layer !== prev.layer) dismiss();
+          });
+          const onFocus = (e: FocusEvent) => {
+            if ((e.target as Element | null)?.classList?.contains("search-input")) dismiss();
+          };
+          document.addEventListener("focusin", onFocus);
+          return () => {
+            m.off("click", dismiss);
+            m.off("zoomstart", dismiss);
+            unsub();
+            document.removeEventListener("focusin", onFocus);
+          };
+        });
+      })
+      .catch(() => undefined);
+  }
   dataListeners.add(() => {
     render(store.get());
     map.restyle(); // a layer painted before its statistics arrived gets its real scale
@@ -294,6 +352,7 @@ async function boot(root: HTMLElement) {
 
   await map.firstPaint;
   resolveReady();
+  mountAfterReady();
   // every layer's statistics in one file, at idle: later layer switches need no stats request
   const idle = (cb: () => void) =>
     "requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 3000 }) : setTimeout(cb, 200);

@@ -23,12 +23,15 @@ export function createBrand(onLang: (lang: Lang) => void) {
     return b;
   });
   const group = h("div", { class: "lang", role: "group" }, ...buttons);
-  const el = h("header", { class: "brand" }, h("div", { class: "brand-name" }, svg(MARK), title), group, tagline);
+  // the share button mounts here once the map has drawn (main.ts)
+  const shareSlot = h("div", { class: "share-slot" });
+  const tools = h("div", { class: "brand-tools" }, shareSlot, group);
+  const el = h("header", { class: "brand" }, h("div", { class: "brand-name" }, svg(MARK), title), tools, tagline);
 
   function update(view: View) {
     tagline.textContent = t("app.tagline");
     group.setAttribute("aria-label", t("lang.label"));
     for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.lang === view.lang));
   }
-  return { el, update };
+  return { el, shareSlot, update };
 }
