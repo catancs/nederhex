@@ -5,13 +5,13 @@ import { label, setLang, t } from "./i18n";
 import { loadContract, loadStats } from "./layers";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
+import { isAboutHash } from "./panel/about";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import type { LevelId } from "./types";
 import { createAttribution } from "./ui/attribution";
 import { createBrand } from "./ui/brand";
 import { createLayerPicker } from "./ui/layerPicker";
 import { createModeToggle } from "./ui/modeToggle";
-import { createRamp } from "./ui/ramp";
 import { attachSheet } from "./ui/sheet";
 import { createShell } from "./ui/shell";
 import { createTooltip } from "./ui/tooltip";
@@ -38,8 +38,10 @@ async function boot(root: HTMLElement) {
   root.setAttribute("aria-busy", "true");
   const [contract, stats, adminIds] = await Promise.all([loadContract(), loadStats(), loadSearchIds()]);
   const layers = contract.layers;
-  const hadHash = location.hash.length > 1;
-  const initial = known(parseHash(location.hash, layers), adminIds);
+  // `#about` is a page over the map, not map state: boot the default view under it
+  const aboutAtBoot = isAboutHash(location.hash);
+  const hadHash = location.hash.length > 1 && !aboutAtBoot;
+  const initial = known(parseHash(aboutAtBoot ? "" : location.hash, layers), adminIds);
   setLang(initial.lang);
   const store = initStore(initial);
   const layerOf = (v: View) => layers.find((l) => l.id === v.layer) ?? layers[0];
@@ -53,13 +55,11 @@ async function boot(root: HTMLElement) {
 
   const brand = createBrand((lang) => store.set({ lang }));
   const picker = createLayerPicker(contract, (layer) => store.set({ layer }));
-  const ramp = createRamp(contract, stats);
   const mode = createModeToggle((m) => store.set({ mode: m }));
   const tooltip = createTooltip(contract);
   const attribution = createAttribution(contract);
   shell.brand.append(brand.el);
   shell.slots.picker.append(picker.el);
-  shell.slots.legend.append(ramp.el);
   shell.overlay.append(mode.el, tooltip.el, attribution.el);
   const sheet = attachSheet(shell.panel, shell.handle);
   shell.mapContainer.setAttribute("role", "region");
@@ -77,6 +77,7 @@ async function boot(root: HTMLElement) {
     },
   });
 
+  const peekPx = () => parseFloat(getComputedStyle(shell.root).getPropertyValue("--peek")) || 224;
   if (!hadHash) {
     const narrow = window.matchMedia("(max-width: 760px)").matches;
     map.map.fitBounds(
@@ -84,7 +85,7 @@ async function boot(root: HTMLElement) {
         [NL_FIT[0], NL_FIT[1]],
         [NL_FIT[2], NL_FIT[3]],
       ],
-      { padding: narrow ? { top: 72, bottom: 236, left: 12, right: 12 } : 40, animate: false },
+      { padding: narrow ? { top: 72, bottom: peekPx() + 12, left: 12, right: 12 } : 40, animate: false },
     );
   }
 
@@ -97,7 +98,7 @@ async function boot(root: HTMLElement) {
     picker.update(view, layer, level);
     mode.update(view, layer);
     attribution.update(layer, level);
-    ramp.update(layer, level);
+    tooltip.show(null, layer); // a hover label from the previous layer would be stale
   }
 
   function emitSelect(view: View) {
@@ -129,7 +130,7 @@ async function boot(root: HTMLElement) {
     render(view);
     if (view.selected?.id !== prev.selected?.id || view.selected?.level !== prev.selected?.level) emitSelect(view);
     const hash = formatHash(view);
-    if (location.hash !== hash) history.replaceState(null, "", hash);
+    if (!isAboutHash(location.hash) && location.hash !== hash) history.replaceState(null, "", hash);
   });
 
   // Selection properties come from the click, or (for shared links) from the
@@ -145,12 +146,22 @@ async function boot(root: HTMLElement) {
     }
   });
 
+  let lastHash = location.hash;
   window.addEventListener("hashchange", () => {
+    const from = lastHash;
+    lastHash = location.hash;
+    if (isAboutHash(location.hash)) return;
+    if (isAboutHash(from)) {
+      // back from About: keep the live state (language may have changed there)
+      history.replaceState(null, "", formatHash(store.get()));
+      lastHash = location.hash;
+      return;
+    }
     store.set(known(parseHash(location.hash, layers), adminIds));
   });
 
   render(initial);
-  history.replaceState(null, "", formatHash(store.get()));
+  if (!aboutAtBoot) history.replaceState(null, "", formatHash(store.get()));
 
   const app: App = {
     contract,

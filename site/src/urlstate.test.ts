@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import contract from "../../layers.json";
+import contract from "./test-fixtures/layers-v1.json";
 import { DEFAULT_CENTRE, formatHash, parseHash, selectionKnown } from "./urlstate";
 import type { View } from "./state";
 import type { Layer, LayersFile } from "./types";

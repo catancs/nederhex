@@ -49,6 +49,8 @@ export interface LevelStats {
   counts: number[];
   top?: Extreme[];
   bottom?: Extreme[];
+  /** Hex levels: how many hexes are `sparse` (fewer than 5 residents per 100 m square). */
+  sparse_count?: number;
 }
 export type Stats = Record<string, Partial<Record<LevelId, LevelStats>>>;
 

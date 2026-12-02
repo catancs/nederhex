@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import contract from "../../../layers.json";
 import nl from "./nl.json";
 import en from "./en.json";
-import fixture from "../../public/data/layers.json";
+import fixture from "../test-fixtures/layers-v2.json";
 import type { LayersFile } from "../types";
 
 const c = contract as unknown as LayersFile;

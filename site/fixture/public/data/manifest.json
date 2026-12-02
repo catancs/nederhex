@@ -1,0 +1,82 @@
+[
+  {
+    "source_id": "cbs_gebiedsindelingen_2025",
+    "title": "CBS Gebiedsindelingen 2025 (PDOK)",
+    "url": "https://service.pdok.nl/cbs/gebiedsindelingen/2025/wfs/v1_0",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 412000000,
+    "licence": "CC BY 4.0",
+    "year": "2025"
+  },
+  {
+    "source_id": "cbs_86165NED",
+    "title": "CBS Kerncijfers wijken en buurten 2025 (86165NED)",
+    "url": "https://opendata.cbs.nl/ODataApi/odata/86165NED",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 61000000,
+    "licence": "CC BY 4.0",
+    "year": "2025"
+  },
+  {
+    "source_id": "cbs_85618NED",
+    "title": "CBS Kerncijfers wijken en buurten 2023 (85618NED)",
+    "url": "https://opendata.cbs.nl/ODataApi/odata/85618NED",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 58000000,
+    "licence": "CC BY 4.0",
+    "year": "2023"
+  },
+  {
+    "source_id": "cbs_vk100_2025_v1",
+    "title": "CBS Vierkantstatistieken 100 m 2025 (v1)",
+    "url": "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/kaart-van-100-meter-bij-100-meter-met-statistieken",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 380000000,
+    "licence": "CC BY 4.0",
+    "year": "2025"
+  },
+  {
+    "source_id": "cbs_vk500_2023_vol",
+    "title": "CBS Vierkantstatistieken 500 m 2023 (final)",
+    "url": "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/kaart-van-500-meter-bij-500-meter-met-statistieken",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 95000000,
+    "licence": "CC BY 4.0",
+    "year": "2023"
+  },
+  {
+    "source_id": "nbbg2022",
+    "title": "CBS Bestand Bodemgebruik 2022",
+    "url": "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/natuur-en-milieu/bestand-bodemgebruik",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 820000000,
+    "licence": "CC BY 4.0",
+    "year": "2022"
+  },
+  {
+    "source_id": "lbm_2024",
+    "title": "Leefbaarometer 2024 (BZK)",
+    "url": "https://www.leefbaarometer.nl",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 34000000,
+    "licence": "CC0 1.0",
+    "year": "2024"
+  },
+  {
+    "source_id": "ahn4_dtm5",
+    "title": "AHN4 DTM 5 m (Actueel Hoogtebestand Nederland)",
+    "url": "https://www.ahn.nl",
+    "retrieved": "2026-12-01T10:00:00Z",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "size": 4400000000,
+    "licence": "CC0 1.0",
+    "year": "2020-2022"
+  }
+]

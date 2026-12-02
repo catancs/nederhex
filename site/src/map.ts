@@ -6,7 +6,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import { Protocol } from "pmtiles";
 import { BANDS, levelAt, outlineAt } from "./bands";
-import { fillExpression, hasValueFilter, noValueFilter } from "./layers";
+import { fillExpression, hasValueFilter, noValueFilterAt, SPARSE_COLOUR, sparseFilter } from "./layers";
 import { effectiveMode, type View } from "./state";
 import { hatchImage } from "./hatch";
 import { ALL_LEVELS, HEX_LEVELS, type Layer, type LayersFile, type LevelId, type Stats } from "./types";
@@ -43,14 +43,15 @@ export interface MapController {
   selectedProperties(): Props | null;
   /** Outline places whose value lies in [min, max) at the visible level; null clears. */
   highlightRange(range: { min: number; max: number } | null): void;
-  /** Fit a [w, s, e, n] box (search results). */
-  fitBbox(bbox: [number, number, number, number]): void;
+  /** Fit a [w, s, e, n] box (search results), optionally keeping the zoom inside a band. */
+  fitBbox(bbox: [number, number, number, number], opts?: { minZoom?: number; maxZoom?: number }): void;
   ready: Promise<void>;
 }
 
 const id = {
   fill: (l: string) => `nx-fill-${l}`,
   nodata: (l: string) => `nx-nodata-${l}`,
+  sparse: (l: string) => `nx-sparse-${l}`,
   edge: (l: string) => `nx-edge-${l}`,
   outline: (l: string) => `nx-outline-${l}`,
   hl: (l: string) => `nx-hl-${l}`,
@@ -125,6 +126,11 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       map.addLayer({ id: id.fill(l), type: "fill", ...common, paint: { "fill-color": "#ccc", "fill-opacity": 0.86 } }, before);
       map.addLayer({ id: id.nodata(l), type: "fill", ...common, paint: { "fill-pattern": "nx-hatch", "fill-opacity": 0.9 } }, before);
       if (isHex(l)) {
+        // "very few residents": its own pale class, not hatched no-data
+        map.addLayer(
+          { id: id.sparse(l), type: "fill", ...common, filter: NONE, paint: { "fill-color": SPARSE_COLOUR, "fill-opacity": 0.92 } },
+          before,
+        );
         // hairline gaps between hexes keep the grid legible
         map.addLayer(
           {
@@ -211,11 +217,15 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       map.setLayoutProperty(id.fill(l), "visibility", vis);
       map.setLayoutProperty(id.nodata(l), "visibility", vis);
       map.setLayoutProperty(id.hl(l), "visibility", vis);
-      if (isHex(l)) map.setLayoutProperty(id.edge(l), "visibility", vis);
+      if (isHex(l)) {
+        map.setLayoutProperty(id.edge(l), "visibility", vis);
+        map.setLayoutProperty(id.sparse(l), "visibility", vis);
+      }
       if (drawn) {
         map.setPaintProperty(id.fill(l), "fill-color", fillExpression(layer, l, deps.stats));
         map.setFilter(id.fill(l), hasValueFilter(layer));
-        map.setFilter(id.nodata(l), noValueFilter(layer));
+        map.setFilter(id.nodata(l), noValueFilterAt(layer, l));
+        if (isHex(l)) map.setFilter(id.sparse(l), sparseFilter(layer, l));
       }
     }
     // Outlines: dark hairlines over hexes; pale separators between area fills.
@@ -254,7 +264,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   const fillLayerIds = () => {
     const mode = modeOf(current);
     const lvl = levelAt(mode, map.getZoom());
-    return [id.fill(lvl), id.nodata(lvl)].filter((x) => map.getLayer(x));
+    return [id.fill(lvl), id.nodata(lvl), id.sparse(lvl)].filter((x) => map.getLayer(x));
   };
 
   function hit(point: maplibregl.PointLike): MapGeoJSONFeature | undefined {
@@ -347,14 +357,24 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         );
       }
     },
-    fitBbox([w, s, e, n]) {
-      map.fitBounds(
+    fitBbox([w, s, e, n], opts = {}) {
+      // keep the place clear of the phone sheet
+      const narrow = window.matchMedia("(max-width: 760px)").matches;
+      const peek = parseFloat(getComputedStyle(container).getPropertyValue("--peek")) || 0;
+      const padding = narrow ? { top: 64, bottom: peek + 16, left: 24, right: 24 } : 48;
+      const cam = map.cameraForBounds(
         [
           [w, s],
           [e, n],
         ],
-        { padding: 48, maxZoom: 13 },
+        { padding },
       );
+      if (!cam) return;
+      const lo = opts.minZoom ?? MIN_ZOOM;
+      const hi = Math.min(opts.maxZoom ?? 13, MAX_ZOOM);
+      const zoom = Math.max(lo, Math.min(hi, cam.zoom ?? hi));
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      map.easeTo({ center: cam.center, zoom, duration: reduce ? 0 : 900 });
     },
   };
 }

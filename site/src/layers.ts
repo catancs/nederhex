@@ -161,3 +161,30 @@ export function hasValueFilter(layer: Layer): ExpressionSpecification {
 export function noValueFilter(layer: Layer): ExpressionSpecification {
   return ["!", ["has", layer.field]];
 }
+
+/**
+ * Hex levels carry a boolean `sparse` (fewer than 5 residents per 100 m
+ * square, so CBS publishes no counts). It explains a missing value only for
+ * layers built from the CBS grid (source `cbs`); elevation, land use and the
+ * Leefbaarometer are still measured in sparse hexes.
+ */
+export function sparseApplies(layer: Layer, level: LevelId | string): boolean {
+  return HEX_LEVELS.includes(level as LevelId) && layer.source === "cbs";
+}
+
+/** Colour of the "very few residents" class on the map and in the legend. */
+export const SPARSE_COLOUR = "#dcd9cc";
+
+const isSparse: ExpressionSpecification = ["==", ["get", "sparse"], true];
+
+/** Features drawn with the sparse fill: no value and flagged sparse. */
+export function sparseFilter(layer: Layer, level: LevelId | string): ExpressionSpecification {
+  if (!sparseApplies(layer, level)) return ["boolean", false];
+  return ["all", ["!", ["has", layer.field]], isSparse];
+}
+
+/** Hatched no-data features at a level (sparse hexes excluded where they have their own class). */
+export function noValueFilterAt(layer: Layer, level: LevelId | string): ExpressionSpecification {
+  if (!sparseApplies(layer, level)) return noValueFilter(layer);
+  return ["all", ["!", ["has", layer.field]], ["!", isSparse]];
+}

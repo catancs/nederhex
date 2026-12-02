@@ -1,25 +1,29 @@
 /**
- * Builds the development fixture in site/public/data/ until Task 12 exports
- * real data: layers.json (copied from the repo root), a small nederhex.pmtiles
- * around Utrecht with source-layers h81, h9, h1, gm, wk, bu, and a matching
- * stats.json. Values are synthetic but plausible; some are null on purpose so
- * the hatched no-data style is exercised.
+ * Builds the development fixture in site/fixture/public/ (never in
+ * site/public/data, which holds the real pipeline outputs): layers.json
+ * (copied from the repo root), a small nederhex.pmtiles around Utrecht with
+ * source-layers h81, h9, h1, gm, wk, bu, and matching stats.json,
+ * search.json and manifest.json. Values are synthetic but plausible; some are
+ * null on purpose (hatched no-data, the no-data reasons) and some outer hexes
+ * are `sparse` (very few residents).
  *
- * Run: node scripts/make-fixture.ts   (Node 22.6+ strips types natively)
- * Needs tippecanoe on PATH.
+ * Run: pnpm fixture   (Node 22.6+ strips types natively); serve it with
+ * pnpm dev:fixture. Needs tippecanoe on PATH.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
-const out = resolve(here, "../public/data");
+const fixturePublic = resolve(here, "../fixture/public");
+const out = join(fixturePublic, "data");
 mkdirSync(out, { recursive: true });
+copyFileSync(resolve(here, "../public/favicon.svg"), join(fixturePublic, "favicon.svg"));
 
-type Props = Record<string, string | number | null>;
+type Props = Record<string, string | number | boolean | null>;
 type Feature = { type: "Feature"; properties: Props; geometry: { type: "Polygon"; coordinates: number[][][] } };
 
 const contract = JSON.parse(readFileSync(join(root, "layers.json"), "utf8"));
@@ -95,6 +99,9 @@ function values(urban: number, areaKm2: number, opts: { hex: boolean }): Props {
   return p;
 }
 
+/** Fields from the CBS grid that are null in a sparse hex. */
+const SPARSE_NULLED = ["pop", "density", "p_0_15", "p_65plus", "hh", "hh_size", "p_single", "woz", "p_pre1945", "d_train", "income", "p_low40", "p_top20"];
+
 // Flat-top hexagons, size from area: A = 3 * sqrt(3) / 2 * a^2.
 function hexLevel(level: string, areaKm2: number, radius: number): Feature[] {
   const a = Math.sqrt((2 * areaKm2 * 1e6) / (3 * Math.sqrt(3)));
@@ -111,8 +118,21 @@ function hexLevel(level: string, areaKm2: number, radius: number): Feature[] {
       const urban = Math.max(0, 1 - dist);
       const props: Props = { id: `${level}_${q}_${r}`, level, name: null, ...values(urban, areaKm2, { hex: true }) };
       props.land_km2 = round(areaKm2 * (0.9 + 0.1 * rnd()), 2);
+      props.homes = Math.round((props.hh as number) * 1.05);
+      props.elev_valid = round(0.4 + 0.6 * rnd(), 2);
       props.gm_id = "GM0344";
       props.gm_name = "Utrecht";
+      props.wk_id = `WK03440${1 + (((q % 4) + 4) % 4)}`;
+      props.wk_name = `Utrecht wijk ${1 + (((q % 4) + 4) % 4)}`;
+      props.bu_name = `Utrecht buurt ${1 + (((q % 4) + 4) % 4)}.${1 + (((r % 4) + 4) % 4)}`;
+      // outer rural hexes: some have fewer than 5 residents per 100 m square,
+      // so every count from the CBS grid is suppressed (null) and `sparse` is set
+      props.sparse = false;
+      if (urban === 0 && (q + 2 * r) % 3 === 0) {
+        for (const k of SPARSE_NULLED) props[k] = null;
+        props.homes = null;
+        props.sparse = true;
+      }
       feats.push({ type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [ring] } });
     }
   }
@@ -180,12 +200,29 @@ const levels: Record<string, Feature[]> = {
   bu,
 };
 
-// Suppressed values: a few nulls per level (never zero).
+// Suppressed values: a few nulls per level (never zero), each with the cause
+// the card explains (few residents, few homes, little elevation data).
 for (const [lvl, feats] of Object.entries(levels)) {
   feats.forEach((f, i) => {
-    if (i % 5 === 3) f.properties.income = null;
-    if (i % 7 === 2) f.properties.p_65plus = null;
-    if (lvl === "bu" && i % 6 === 1) f.properties.p_solar = null;
+    const p = f.properties;
+    if (lvl !== "h81" && lvl !== "h9" && lvl !== "h1") p.homes = Math.round((p.hh as number) * 1.05);
+    if (p.elev_valid === undefined) p.elev_valid = round(0.4 + 0.6 * rnd(), 2);
+    if (i % 5 === 3) p.income = null;
+    if (i % 7 === 2 && p.sparse !== true) {
+      p.p_65plus = null;
+      // a small buurt: the card explains the missing share by its 40-odd residents
+      if (lvl === "bu") p.pop = 40 + (i % 50);
+    }
+    if (lvl === "bu" && i % 6 === 1) {
+      p.p_solar = null;
+      p.p_pre1945 = null;
+      p.homes = 12;
+    }
+    if (i % 11 === 5) {
+      p.elev_med = null;
+      p.p_below_nap = null;
+      p.elev_valid = 0.1;
+    }
   });
 }
 
@@ -225,11 +262,15 @@ for (const layer of contract.layers as { id: string; field: string; levels: stri
   stats[layer.id] = {};
   for (const lvl of layer.levels) {
     const feats = levels[lvl];
-    const vals = feats.map((f) => f.properties[layer.field]).filter((v): v is number => typeof v === "number").sort((a, b) => a - b);
+    const vals = feats
+      .filter((f) => f.properties.sparse !== true)
+      .map((f) => f.properties[layer.field])
+      .filter((v): v is number => typeof v === "number")
+      .sort((a, b) => a - b);
     if (vals.length === 0) continue;
     const p2 = round(quantile(vals, 0.02), 3);
     const p98 = round(quantile(vals, 0.98), 3);
-    const n = 12;
+    const n = 30; // as the real export
     const bins = Array.from({ length: n + 1 }, (_, i) => round(p2 + ((p98 - p2) * i) / n, 3));
     const counts = Array(n).fill(0);
     for (const v of vals) counts[Math.min(n - 1, Math.max(0, Math.floor(((v - p2) / (p98 - p2 || 1)) * n)))]++;
@@ -240,6 +281,7 @@ for (const layer of contract.layers as { id: string; field: string; levels: stri
       bins,
       counts,
     };
+    if (lvl.startsWith("h")) entry.sparse_count = feats.filter((f) => f.properties.sparse === true).length;
     if (lvl === "gm") {
       const ranked = feats
         .filter((f) => typeof f.properties[layer.field] === "number" && (f.properties.pop as number) >= 10_000)
@@ -252,4 +294,51 @@ for (const layer of contract.layers as { id: string; field: string; levels: stri
   }
 }
 writeFileSync(join(out, "stats.json"), JSON.stringify(stats));
+
+// search.json: every fixture gm/wk/bu (so shared-link validation knows them),
+// plus woonplaatsen, including the alias cases from the search tests.
+function bboxOf(f: Feature): [number, number, number, number] {
+  const ring = f.geometry.coordinates[0];
+  const xs = ring.map((c) => c[0]);
+  const ys = ring.map((c) => c[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map((v) => +v.toFixed(4)) as [number, number, number, number];
+}
+const search: Record<string, unknown>[] = [];
+for (const lvl of ["gm", "wk", "bu"]) {
+  for (const f of levels[lvl]) {
+    const p = f.properties;
+    search.push({ id: p.id, level: lvl, name: p.name, alt: [], bbox: bboxOf(f), gm_name: lvl === "gm" ? null : p.gm_name });
+  }
+}
+search.push(
+  { id: "WP3295", level: "wp", name: "Utrecht", alt: [], bbox: [5.0, 52.03, 5.2, 52.14], gm_name: "Utrecht" },
+  { id: "WP1088", level: "wp", name: "Maarssen", alt: [], bbox: [4.98, 52.11, 5.1, 52.17], gm_name: "Stichtse Vecht" },
+  { id: "WP1317", level: "wp", name: "Bilthoven", alt: [], bbox: [5.17, 52.11, 5.24, 52.15], gm_name: "De Bilt" },
+  { id: "WP1047", level: "wp", name: "'s-Gravenhage", alt: ["Den Haag", "The Hague", "Hague"], bbox: [4.19, 52.0, 4.43, 52.13], gm_name: "'s-Gravenhage" },
+  { id: "WP1386", level: "wp", name: "'s-Hertogenbosch", alt: ["Den Bosch", "Hertogenbosch", "Bois-le-Duc"], bbox: [5.23, 51.65, 5.4, 51.75], gm_name: "'s-Hertogenbosch" },
+  { id: "WP2510", level: "wp", name: "Sneek", alt: [], bbox: [5.6, 52.99, 5.7, 53.06], gm_name: "S\u00fadwest-Frysl\u00e2n" },
+);
+writeFileSync(join(out, "search.json"), JSON.stringify(search));
+
+// manifest.json in the export format (titles, licences and years as the pipeline writes them).
+const manifest = [
+  ["cbs_gebiedsindelingen_2025", "CBS Gebiedsindelingen 2025 (PDOK)", "https://service.pdok.nl/cbs/gebiedsindelingen/2025/wfs/v1_0", "CC BY 4.0", "2025", 412_000_000],
+  ["cbs_86165NED", "CBS Kerncijfers wijken en buurten 2025 (86165NED)", "https://opendata.cbs.nl/ODataApi/odata/86165NED", "CC BY 4.0", "2025", 61_000_000],
+  ["cbs_85618NED", "CBS Kerncijfers wijken en buurten 2023 (85618NED)", "https://opendata.cbs.nl/ODataApi/odata/85618NED", "CC BY 4.0", "2023", 58_000_000],
+  ["cbs_vk100_2025_v1", "CBS Vierkantstatistieken 100 m 2025 (v1)", "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/kaart-van-100-meter-bij-100-meter-met-statistieken", "CC BY 4.0", "2025", 380_000_000],
+  ["cbs_vk500_2023_vol", "CBS Vierkantstatistieken 500 m 2023 (final)", "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/kaart-van-500-meter-bij-500-meter-met-statistieken", "CC BY 4.0", "2023", 95_000_000],
+  ["nbbg2022", "CBS Bestand Bodemgebruik 2022", "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/natuur-en-milieu/bestand-bodemgebruik", "CC BY 4.0", "2022", 820_000_000],
+  ["lbm_2024", "Leefbaarometer 2024 (BZK)", "https://www.leefbaarometer.nl", "CC0 1.0", "2024", 34_000_000],
+  ["ahn4_dtm5", "AHN4 DTM 5 m (Actueel Hoogtebestand Nederland)", "https://www.ahn.nl", "CC0 1.0", "2020-2022", 4_400_000_000],
+].map(([source_id, title, url, licence, year, size]) => ({
+  source_id,
+  title,
+  url,
+  retrieved: "2026-12-01T10:00:00Z",
+  sha256: "0".repeat(64),
+  size,
+  licence,
+  year,
+}));
+writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 console.log(`fixture written to ${out}: ${Object.entries(levels).map(([k, v]) => `${k}=${v.length}`).join(" ")}`);
