@@ -1,21 +1,50 @@
-"""Export: vector tiles, stats, search index and source manifest for the site.
+"""Export: versioned split data for the site.
 
-Outputs (all under `site/public/data/`):
-- `nederhex.pmtiles`: one source-layer per level (`h81, h9, h1, gm, wk, bu`),
-  each written one zoom beyond its style band so band switches overlap.
-  Features carry the string property `id` (CBS code or hex id); the site
-  promotes it with `promoteId: "id"` for feature-state, so no numeric feature
-  id is written. Hex levels keep the `sparse` flag.
+Everything lands in `site/public/data/<hash>/`, where `<hash>` is the first
+10 hex chars of sha256 over every file in that dir (sorted relative paths,
+each hashed as path, NUL, length, NUL, content; index.json is hashed with its
+"version" field set to ""). `site/public/data/current.json` =
+`{"version": hash, "base": "data/<hash>/"}` points to it. Older hash dirs,
+`nederhex.pmtiles` and the old top-level JSON files are removed. Files in a
+hash dir never change, so they can be cached for a year.
+
+Inside the hash dir (all paths in index.json are relative to it):
+- `index.json`: `{version, format, levels: {level: {count, ids, sparse,
+  layers: {layer: {file, offset, step}}}}, names, tiles}`. `layers` holds the
+  contract layers of that level plus `homes` (not a map layer; the card's
+  no-data reason for housing shares reads it).
+- `hex/<level>.ids.bin`: Int16 LE (q, r) pairs; feature index = position.
+- `hex/<level>.sparse.bin`: bitset, little bit order (bit i = byte[i >> 3] &
+  (1 << (i & 7))), bit set = sparse hex.
+- `admin/<level>.ids.json`: CBS codes in index order.
+- `values/<level>/<layer>.bin`: Uint16 LE per feature in index order, 65535 =
+  null, value = offset + code * step (see packing.py). The resolution is the
+  rounding the old tiles used (`_decimals`), so decoded values equal the old
+  tile values. Where a range does not fit 65534 steps at that resolution
+  (counts at coarse levels), the file is Uint32 LE instead (null 4294967295)
+  and its layer entry carries `"type": "u32"`; absent means u16.
+- `names.json`: `{admin level: [[name, gm_index, wk_index, bu_index], ...],
+  hex level: [[gm_index, wk_index, bu_index], ...]}`; indices point into the
+  admin id arrays, null where unknown or where the slot is the feature itself.
+- `tiles/{z}/{x}/{y}.pbf`: uncompressed MVT with admin geometry only
+  (source-layers gm z4-9, wk z9-12, bu z11-13; properties `id` and `i` =
+  index), shared borders simplified identically on both sides; gm at z4-7 is
+  coarser (`GM_LOW`).
 - `stats.json`: `{layer: {level: {p2, p98, nl, bins, counts, [top, bottom],
-  [sparse_count]}}}`. `bins` are the 31 edges of 30 equal bins over p2..p98
-  (values outside are clamped into the end bins).
+  [sparse_count]}}}`; `stats/<layer>.json` holds exactly one layer's entry
+  (index.json `"stats": "stats/{layer}.json"`), for the critical path.
+  `bins` are the 31 edges of 30 equal bins over p2..p98 (values outside are
+  clamped into the end bins).
 - `search.json`: `[{id, level, name, alt, bbox, gm_name}]` for gm, wk, bu and
   BAG woonplaatsen (`level: "wp"`, skipped with a warning if PDOK is down).
 - `manifest.json`: one row per downloaded file with title, licence and year.
 - `layers.json`: copy of the repo contract.
+- `files.txt`: every file in the hash dir (relative paths), for the CDN warm-up.
 """
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,33 +56,27 @@ import pandas as pd
 import requests
 from shapely.geometry import shape
 
-from . import config, download
+from . import config, download, hexgrid, packing
 from . import manifest as srcman
 
 N_BINS = 30
 EXTREMES_MIN_POP = 10_000
 EXTREMES_N = 3
 ALIASES_JSON = Path(__file__).with_name("aliases.json")
-PMTILES = config.SITE_DATA / "nederhex.pmtiles"
-
-# Source-layer zoom ranges: style bands h81 z<7.5, h9 7.5-10, h1 >=10,
-# gm z<9, wk 9-11.5, bu >=11.5, each extended one zoom for overlap (same
-# lower bounds as the site fixture). The archive stops at z13: MapLibre
-# overzooms z13 tiles to the map's z14 limit (z13 at detail 12 is about 1 m
-# per tile unit), and writing z14 would push the archive from about 45 MB to
-# about 76 MB, over the 60 MB budget.
-ZOOMS = {
-    "h81": (4, 8),
-    "h9": (7, 11),
-    "h1": (9, 13),
-    "gm": (4, 10),
-    "wk": (8, 12),
-    "bu": (11, 13),
-}
+# Admin tile bands (source-layer zoom ranges, no overlap zoom beyond the style
+# bands gm z<9, wk 9-11.5, bu >=11.5). MapLibre overzooms z13 to the map's z14.
+TILE_BANDS = {"gm": (4, 9), "wk": (9, 12), "bu": (11, 13)}
+# gm at z4-7 (the opening view) gets its own coarser run: detail 512 (one unit
+# per CSS pixel of a 512 px tile) and a 2 unit simplification, which keeps a
+# phone's first screen of outlines near 20 KB gzipped. Shared borders are still
+# simplified identically on both sides.
+GM_LOW = (4, 7, ["-d9", "-D9", "--simplification=2"])
 MIN_ZOOM, MAX_ZOOM = 4, 13
+# Not map layers, but read by the card (no-data reason for housing shares).
+EXTRA_VALUES = ["homes"]
+HASH_LEN = 10
+OLD_FILES = ("nederhex.pmtiles", "stats.json", "search.json", "manifest.json", "layers.json")
 
-COMMON = ["id", "level", "name", "gm_id", "gm_name", "wk_id", "wk_name", "bu_id", "bu_name",
-          "land_km2", "homes", "elev_valid"]
 INT_FIELDS = {"pop", "hh", "homes"}
 
 
@@ -248,11 +271,6 @@ def build_stats(levels: dict[str, pd.DataFrame], layers: list[dict]) -> dict:
     return out
 
 
-def stats(levels: dict[str, pd.DataFrame] | None = None) -> Path:
-    levels = levels or {L: load_level(L) for L in config.LEVELS}
-    return _write_json(config.SITE_DATA / "stats.json", build_stats(levels, contract()["layers"]))
-
-
 # ---------------------------------------------------------------- search
 
 def _bbox(geom) -> list[float]:
@@ -341,14 +359,13 @@ def woonplaatsen(gm: gpd.GeoDataFrame) -> list[dict]:
             for _, r in j.sort_values("name").iterrows()]
 
 
-def search(admin: dict[str, gpd.GeoDataFrame] | None = None, with_woonplaatsen: bool = True) -> Path:
-    admin = admin or {L: load_level(L) for L in config.LEVELS_ADMIN}
+def search_entries(admin: dict[str, gpd.GeoDataFrame], with_woonplaatsen: bool = True) -> list[dict]:
     aliases = json.loads(ALIASES_JSON.read_text(encoding="utf-8"))
     wp = woonplaatsen(admin["gm"]) if with_woonplaatsen else []
     entries = build_search(admin, aliases, wp)
     counts = pd.Series([e["level"] for e in entries]).value_counts().to_dict()
     print(f"[export] search entries: {counts}")
-    return _write_json(config.SITE_DATA / "search.json", entries)
+    return entries
 
 
 # ---------------------------------------------------------------- manifest
@@ -404,119 +421,273 @@ def normalise_paths(entries: list[dict]) -> list[dict]:
     return out
 
 
-def manifest() -> Path:
+def manifest_rows() -> list[dict]:
     entries = srcman.load()
     fixed = normalise_paths(entries)
     if fixed != entries:
         srcman.save(fixed)
     check_sources(fixed, _train_year())
-    return _write_json(config.SITE_DATA / "manifest.json", build_manifest(fixed), compact=False)
+    return build_manifest(fixed)
+
+
+# ---------------------------------------------------------------- values
+
+def resolution(field: str) -> float:
+    """Quantisation grid per field: the rounding the old tiles carried."""
+    nd = _decimals(field)
+    return 1.0 if nd is None else 10.0 ** -nd
+
+
+def value_fields(level: str, df: pd.DataFrame, layers: list[dict]) -> dict[str, str]:
+    """{name in index.json: column} for one level: contract layers, then extras."""
+    out = {layer["id"]: layer["field"] for layer in layers
+           if level in layer["levels"] and layer["field"] in df.columns}
+    for f in EXTRA_VALUES:
+        if f in df.columns and f not in out:
+            out[f] = f
+    return out
+
+
+def write_level(out: Path, level: str, df: pd.DataFrame, layers: list[dict]) -> dict:
+    """Ids, sparse bitset and per-layer value files of one level, in parquet
+    row order (the feature index). Returns the level's index.json entry."""
+    out = Path(out)
+    n = len(df)
+    if level in config.LEVELS_HEX:
+        parsed = [hexgrid.parse_id(i) for i in df["id"]]
+        if any(p[0] != level for p in parsed):
+            raise ValueError(f"{level}: hex id of another level")
+        ids = f"hex/{level}.ids.bin"
+        (out / "hex").mkdir(parents=True, exist_ok=True)
+        (out / ids).write_bytes(packing.encode_ids(np.array([p[1] for p in parsed]),
+                                                   np.array([p[2] for p in parsed])))
+        sparse = f"hex/{level}.sparse.bin"
+        flags = df["sparse"].fillna(False).astype(bool).to_numpy() if "sparse" in df.columns else np.zeros(n, bool)
+        (out / sparse).write_bytes(packing.pack_bitset(flags))
+    else:
+        ids = f"admin/{level}.ids.json"
+        _write_json(out / ids, [str(i) for i in df["id"]])
+        sparse = None
+    entry_layers = {}
+    for name, field in value_fields(level, df, layers).items():
+        values = pd.to_numeric(df[field], errors="coerce").to_numpy(dtype="float64")
+        res = resolution(field)
+        codes, offset, step = packing.quantise(values, res)
+        wide = step > res * (1 + 1e-9)  # Uint16 would round beyond the display: use Uint32
+        if wide:
+            codes, offset, step = packing.quantise32(values, res)
+        path = f"values/{level}/{name}.bin"
+        (out / path).parent.mkdir(parents=True, exist_ok=True)
+        (out / path).write_bytes(codes.tobytes())
+        entry_layers[name] = {"file": path, "offset": offset, "step": step}
+        if wide:
+            entry_layers[name]["type"] = "u32"
+    return {"count": n, "ids": ids, "sparse": sparse, "layers": entry_layers}
+
+
+def _name(x) -> str | None:
+    return x if isinstance(x, str) and x else None
+
+
+def build_names(levels: dict[str, pd.DataFrame]) -> dict:
+    """Names and parent indices per level (shape in the module docstring)."""
+    index = {L: {i: k for k, i in enumerate(levels[L]["id"])} for L in config.LEVELS_ADMIN if L in levels}
+    out = {}
+    for level in config.LEVELS:
+        if level not in levels:
+            continue
+        df = levels[level]
+        cols = []
+        for parent in config.LEVELS_ADMIN:
+            col = f"{parent}_id"
+            if parent == level or parent not in index or col not in df.columns:
+                cols.append([None] * len(df))
+            else:
+                cols.append([index[parent].get(x) if isinstance(x, str) else None for x in df[col]])
+        rows = [list(t) for t in zip(*cols)]
+        if level in config.LEVELS_ADMIN:
+            rows = [[_name(n)] + r for n, r in zip(df["name"], rows)]
+        out[level] = rows
+    return out
 
 
 # ---------------------------------------------------------------- tiles
 
-def tile_frame(df: gpd.GeoDataFrame, level: str) -> gpd.GeoDataFrame:
-    """Properties for the tiles: contract fields + common columns, rounded."""
-    fields = [layer["field"] for layer in contract()["layers"] if level in layer["levels"]]
-    cols = [c for c in COMMON + fields if c in df.columns]
-    if level in config.LEVELS_HEX:
-        cols.append("sparse")
-    out = df[cols + ["geometry"]].copy()
-    for c in cols:
-        if c in ("sparse",) or not pd.api.types.is_numeric_dtype(out[c]):
-            continue
-        nd = _decimals(c)
-        out[c] = out[c].round(0).astype("Int64") if nd is None else out[c].round(nd)
-    if "sparse" in out.columns:
-        out["sparse"] = out["sparse"].fillna(False).astype(bool)
-    # Drop columns that are null everywhere (e.g. wk/bu ids at gm level).
-    empty = [c for c in cols if out[c].isna().all()]
-    return out.drop(columns=empty)
+def tile_runs() -> list[tuple[str, int, int, list[str]]]:
+    """(level, minzoom, maxzoom, extra flags) per tippecanoe run."""
+    runs = []
+    for level in config.LEVELS_ADMIN:
+        lo, hi = TILE_BANDS[level]
+        if level == "gm":
+            runs.append(("gm", GM_LOW[0], GM_LOW[1], list(GM_LOW[2])))
+            runs.append(("gm", GM_LOW[1] + 1, hi, []))
+        else:
+            runs.append((level, lo, hi, []))
+    return runs
 
 
-def write_geojsonseq(level: str, out_dir: Path | None = None, df: gpd.GeoDataFrame | None = None) -> Path:
-    out_dir = Path(out_dir or config.BUILD / "tiles")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{level}.geojsonseq"
-    frame = tile_frame(load_level(level) if df is None else df, level)
-    frame = frame.to_crs(config.CRS_TILES)
-    if path.exists():
-        path.unlink()
-    frame.to_file(path, driver="GeoJSONSeq", engine="pyogrio", COORDINATE_PRECISION=6, RS="NO")
-    return path
-
-
-def tippecanoe_args(level: str, src: Path, out: Path) -> list[str]:
-    """One tippecanoe run per source-layer.
-
-    Per-layer `minzoom`/`maxzoom` inside a `-L` JSON spec are ignored by
-    tippecanoe 2.79 (every layer lands at every zoom), so each level gets its
-    own run with `-Z/-z` and the runs are merged with tile-join.
-    """
-    lo, hi = ZOOMS[level]
-    args = [
+def tippecanoe_args(level: str, lo: int, hi: int, extra: list[str], src: Path, out: Path) -> list[str]:
+    """One tippecanoe run per zoom range (per-layer zooms inside `-L` are
+    ignored by tippecanoe 2.79), merged with tile-join."""
+    return [
         "tippecanoe", "-o", str(out), "--force", "--quiet", f"-Z{lo}", f"-z{hi}", "-l", level,
         "-r1",  # never thin features by zoom
         "--no-feature-limit", "--no-tile-size-limit",  # never drop features (holes)
         "--no-tiny-polygon-reduction",
+        "--detect-shared-borders",  # simplify shared borders identically: no gaps
+        *extra,
+        str(src),
     ]
-    if level in config.LEVELS_HEX:
-        # Every hex vertex is shared with a neighbour: hexes stay exact.
-        args.append("--no-simplification-of-shared-nodes")
-    else:
-        # Simplify shared admin borders identically on both sides: no gaps.
-        args.append("--detect-shared-borders")
-    return args + [str(src)]
 
 
-def tile_join_args(parts: list[Path], out: Path) -> list[str]:
-    return ["tile-join", "-o", str(out), "--force", "--quiet", "--no-tile-size-limit",
-            "-n", "Nederhex", "-N", "Nederhex levels h81 h9 h1 gm wk bu",
-            "-A", "CBS, Kadaster, AHN, Leefbaarometer (BZK)", *map(str, parts)]
-
-
-def tiles() -> Path:
+def admin_tiles(admin: dict[str, gpd.GeoDataFrame], out_dir: Path) -> Path:
+    """Geometry-only admin tiles as an uncompressed z/x/y directory."""
+    out_dir = Path(out_dir)
     with tempfile.TemporaryDirectory(prefix="nederhex-tiles-") as tmp:
         tmp = Path(tmp)
-        parts, procs = [], []
-        for level in config.LEVELS:
-            src = write_geojsonseq(level, tmp)
-            out = tmp / f"{level}.pmtiles"
-            parts.append(out)
-            procs.append((level, subprocess.Popen(tippecanoe_args(level, src, out))))
+        parts, procs, srcs = [], [], {}
+        for level in config.LEVELS_ADMIN:
+            if level not in admin:
+                continue
+            df = admin[level]
+            frame = gpd.GeoDataFrame({"id": df["id"].astype(str).to_numpy(),
+                                      "i": np.arange(len(df), dtype="int64")},
+                                     geometry=df.geometry.to_numpy(), crs=df.crs).to_crs(config.CRS_TILES)
+            srcs[level] = tmp / f"{level}.geojsonseq"
+            frame.to_file(srcs[level], driver="GeoJSONSeq", engine="pyogrio", COORDINATE_PRECISION=6, RS="NO")
+        for level, lo, hi, extra in tile_runs():
+            if level not in srcs:
+                continue
+            part = tmp / f"{level}_{lo}_{hi}.pmtiles"
+            parts.append(part)
+            procs.append((level, subprocess.Popen(tippecanoe_args(level, lo, hi, extra, srcs[level], part))))
         for level, proc in procs:
             if proc.wait() != 0:
                 raise RuntimeError(f"tippecanoe failed for {level}")
-        PMTILES.parent.mkdir(parents=True, exist_ok=True)
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
         # tile-join warns about the differing per-layer maxzooms; expected.
-        subprocess.run(tile_join_args(parts, PMTILES), check=True, stderr=subprocess.DEVNULL)
-    print(f"[export] {PMTILES.relative_to(config.REPO)}: {PMTILES.stat().st_size / 1e6:.1f} MB")
-    return PMTILES
+        subprocess.run(["tile-join", "-e", str(out_dir), "--force", "--quiet", "--no-tile-size-limit",
+                        "--no-tile-compression", *map(str, parts)],
+                       check=True, stderr=subprocess.DEVNULL)
+    (out_dir / "metadata.json").unlink(missing_ok=True)
+    return out_dir
 
 
-def copy_layers() -> Path:
-    dest = config.SITE_DATA / "layers.json"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(config.LAYERS_JSON, dest)
-    return dest
+# ---------------------------------------------------------------- versioned dir
+
+def _index_bytes(index: dict) -> bytes:
+    return (json.dumps(index, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def content_hash(root: Path) -> str:
+    """Hash name of a data dir: tree hash with index.json's version blanked."""
+    root = Path(root)
+    index = json.loads((root / "index.json").read_text(encoding="utf-8"))
+    index["version"] = ""
+    return packing.tree_hash(root, {"index.json": _index_bytes(index)})[:HASH_LEN]
+
+
+def _files(root: Path) -> list[str]:
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+
+
+def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[dict],
+                    files: dict[str, object], tiles: bool = True) -> Path:
+    """Write the hash dir and current.json under `site`; `files` maps extra
+    file names to a JSON-able object or a Path to copy. Returns the hash dir."""
+    site = Path(site)
+    site.mkdir(parents=True, exist_ok=True)
+    tmp = site / f".building-{os.getpid()}"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir()
+    try:
+        entries = {L: write_level(tmp, L, levels[L], layers) for L in config.LEVELS if L in levels}
+        _write_json(tmp / "names.json", build_names(levels))
+        for name, obj in files.items():
+            if isinstance(obj, Path):
+                shutil.copyfile(obj, tmp / name)
+            else:
+                _write_json(tmp / name, obj)
+        # Per-layer stats: the site loads only the active layer's on the
+        # critical path; stats.json stays for About and the extremes.
+        stats_obj = files.get("stats.json")
+        if isinstance(stats_obj, dict):
+            for layer_id, entry in stats_obj.items():
+                _write_json(tmp / "stats" / f"{layer_id}.json", entry)
+        if tiles:
+            admin_tiles({L: levels[L] for L in config.LEVELS_ADMIN if L in levels}, tmp / "tiles")
+        index = {
+            "version": "",
+            "format": {
+                "ids": "hex: Int16 LE (q, r) pairs; admin: JSON array of CBS codes",
+                "values": "Uint16 LE, 65535 = null, value = offset + code * step; "
+                          "layer type u32: Uint32 LE, 4294967295 = null",
+                "bitset": "bit i = byte[i >> 3] & (1 << (i & 7)); set = sparse",
+                "names": "admin: [name, gm_index, wk_index, bu_index]; hex: [gm_index, wk_index, bu_index]",
+            },
+            "levels": entries,
+            "names": "names.json",
+            "stats": "stats/{layer}.json",
+            "tiles": {"url": "tiles/{z}/{x}/{y}.pbf", "minzoom": MIN_ZOOM, "maxzoom": MAX_ZOOM,
+                      "layers": {L: list(TILE_BANDS[L]) for L in config.LEVELS_ADMIN}},
+        }
+        (tmp / "index.json").write_bytes(_index_bytes(index))
+        listing = sorted(set(_files(tmp)) | {"files.txt"})
+        (tmp / "files.txt").write_text("\n".join(listing) + "\n", encoding="utf-8")
+        version = content_hash(tmp)
+        index["version"] = version
+        (tmp / "index.json").write_bytes(_index_bytes(index))
+        final = site / version
+        if final.exists():
+            shutil.rmtree(final)
+        tmp.rename(final)
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp)
+    current = site / ".current.json.tmp"
+    _write_json(current, {"version": version, "base": f"data/{version}/"})
+    current.replace(site / "current.json")
+    for p in site.iterdir():
+        if p.is_dir() and p.name != version and re.fullmatch(rf"[0-9a-f]{{{HASH_LEN}}}", p.name):
+            shutil.rmtree(p)
+        elif p.is_file() and p.name in OLD_FILES:
+            p.unlink()
+    return final
 
 
 # ---------------------------------------------------------------- cli
 
+def _size_report(root: Path) -> None:
+    groups: dict[str, list[int]] = {}
+    for rel in _files(root):
+        top = rel.split("/", 1)[0] if "/" in rel else rel
+        groups.setdefault(top, []).append((root / rel).stat().st_size)
+    total = sum(sum(v) for v in groups.values())
+    for g, sizes in sorted(groups.items()):
+        print(f"[export]   {g}: {len(sizes)} files, {sum(sizes) / 1e6:.2f} MB")
+    print(f"[export]   total: {sum(len(v) for v in groups.values())} files, {total / 1e6:.2f} MB")
+
+
 def run(args=None) -> int:
     levels = {L: load_level(L) for L in config.LEVELS}
-    copy_layers()
-    print(f"[export] {stats(levels).relative_to(config.REPO)}")
+    layers = contract()["layers"]
     admin = {L: levels[L] for L in config.LEVELS_ADMIN}
-    print(f"[export] {search(admin, with_woonplaatsen=not getattr(args, 'no_woonplaatsen', False)).relative_to(config.REPO)}")
-    print(f"[export] {manifest().relative_to(config.REPO)}")
-    if not getattr(args, "skip_tiles", False):
-        tiles()
+    files = {
+        "layers.json": config.LAYERS_JSON,
+        "stats.json": build_stats(levels, layers),
+        "search.json": search_entries(admin, with_woonplaatsen=not getattr(args, "no_woonplaatsen", False)),
+        "manifest.json": manifest_rows(),
+    }
+    out = write_versioned(config.SITE_DATA, levels, layers, files)
+    print(f"[export] {out.relative_to(config.REPO)}")
+    _size_report(out)
     return 0
 
 
 def register(subparsers) -> None:
-    p = subparsers.add_parser("export", help="write PMTiles, stats, search and manifest to site/public/data")
-    p.add_argument("--skip-tiles", action="store_true", help="only write the JSON files")
+    p = subparsers.add_parser("export", help="write the versioned data dir (ids, values, admin tiles, JSON) "
+                                             "to site/public/data")
     p.add_argument("--no-woonplaatsen", action="store_true", help="do not fetch BAG woonplaatsen")
     p.set_defaults(func=run)

@@ -1,10 +1,15 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
 from shapely.geometry import box
 
-from nederhex import export
+from nederhex import config, export, hexgrid, packing
 
 
 def test_stats_percentiles():
@@ -132,3 +137,283 @@ def test_manifest_check_requires_every_source():
     for drop in ("cbs_vk100_2025_v1", "cbs_vk500_2023_vol", "cbs_86270NED", "cbs_85618NED", "ahn4_dtm5"):
         with pytest.raises(ValueError, match=drop):
             export.check_sources([e for e in full if e["source_id"] != drop], 2025)
+
+
+# ---------------------------------------------------------------- export v2
+
+HAVE_TIPPECANOE = shutil.which("tippecanoe") is not None and shutil.which("tile-join") is not None
+LAYERS = [
+    {"id": "pop", "field": "pop", "levels": ["h81", "gm", "wk", "bu"], "source": "cbs"},
+    {"id": "density", "field": "density", "levels": ["h81", "gm", "wk", "bu"], "source": "cbs"},
+    {"id": "lbm", "field": "lbm", "levels": ["h81", "gm", "wk", "bu"], "source": "lbm"},
+]
+
+
+def _tiny_levels(density_shift: float = 0.0) -> dict:
+    """Two gemeenten near Utrecht with one wijk and two buurten each, plus h81 hexes."""
+    gm = gpd.GeoDataFrame({
+        "id": ["GM0344", "GM0307"], "name": ["Utrecht", "Amersfoort"],
+        "gm_id": ["GM0344", "GM0307"], "gm_name": ["Utrecht", "Amersfoort"],
+        "wk_id": [None, None], "bu_id": [None, None],
+        "pop": [374_000.0, 160_000.0], "density": [3800.0 + density_shift, 2500.0],
+        "lbm": [4.1, np.nan], "homes": [170_000.0, 70_000.0],
+    }, geometry=[box(5.0, 52.0, 5.2, 52.2), box(5.2, 52.0, 5.4, 52.2)], crs="EPSG:4326")
+    wk = gpd.GeoDataFrame({
+        "id": ["WK034401", "WK030701"], "name": ["Binnenstad", "Centrum"],
+        "gm_id": ["GM0344", "GM0307"], "gm_name": ["Utrecht", "Amersfoort"],
+        "wk_id": ["WK034401", "WK030701"], "bu_id": [None, None],
+        "pop": [20_000.0, 10_000.0], "density": [9000.0, 5000.0], "lbm": [4.2, 4.0],
+        "homes": [12_000.0, 6_000.0],
+    }, geometry=[box(5.0, 52.0, 5.2, 52.2), box(5.2, 52.0, 5.4, 52.2)], crs="EPSG:4326")
+    bu = gpd.GeoDataFrame({
+        "id": ["BU03440101", "BU03440102", "BU03070101"], "name": ["Domplein", "Lange Elisabeth", None],
+        "gm_id": ["GM0344", "GM0344", "GM0307"], "gm_name": ["Utrecht", "Utrecht", "Amersfoort"],
+        "wk_id": ["WK034401", "WK034401", "WK030701"],
+        "bu_id": ["BU03440101", "BU03440102", "BU03070101"],
+        "pop": [1000.0, 2000.0, np.nan], "density": [8000.0, 9000.0, np.nan], "lbm": [4.3, 4.1, np.nan],
+        "homes": [600.0, 1200.0, 3.0],
+    }, geometry=[box(5.0, 52.0, 5.1, 52.2), box(5.1, 52.0, 5.2, 52.2), box(5.2, 52.0, 5.4, 52.2)],
+        crs="EPSG:4326")
+    hx = hexgrid.cover((3_990_000.0, 3_200_000.0, 4_010_000.0, 3_215_000.0), "h81").to_crs("EPSG:4326")
+    n = len(hx)
+    hx["sparse"] = [i % 3 == 0 for i in range(n)]
+    hx["gm_id"] = ["GM0344"] * (n - 1) + [None]
+    hx["wk_id"] = ["WK034401"] * (n - 1) + [None]
+    hx["bu_id"] = ["BU03440102"] * (n - 1) + [None]
+    hx["pop"] = np.linspace(0.0, 477_903.5, n)
+    hx["density"] = [np.nan] + list(np.linspace(1.0, 6000.0, n - 1))
+    hx["lbm"] = np.linspace(3.5, 4.5, n)
+    hx["homes"] = np.linspace(0.0, 1000.0, n)
+    return {"h81": hx, "gm": gm, "wk": wk, "bu": bu}
+
+
+def _build(tmp_path: Path, levels: dict, tiles: bool = False, name: str = "site") -> Path:
+    site = tmp_path / name
+    site.mkdir(exist_ok=True)
+    return export.write_versioned(site, levels, LAYERS, {"stats.json": {"a": 1}, "layers.json": {"v": 1}},
+                                  tiles=tiles)
+
+
+def _index_paths(index: dict) -> list[str]:
+    paths = [index["names"]]
+    for entry in index["levels"].values():
+        paths.append(entry["ids"])
+        if entry["sparse"]:
+            paths.append(entry["sparse"])
+        paths += [layer["file"] for layer in entry["layers"].values()]
+    return paths
+
+
+@pytest.mark.skipif(not HAVE_TIPPECANOE, reason="tippecanoe not installed")
+def test_index_paths_are_relative_to_hash_dir(tmp_path):
+    site = tmp_path / "site"
+    (site / "0123456789").mkdir(parents=True)  # an older export
+    (site / "0123456789" / "index.json").write_text("{}")
+    (site / "fixtures").mkdir()  # not a hash dir: kept
+    for old in ("nederhex.pmtiles", "stats.json", "search.json", "manifest.json", "layers.json"):
+        (site / old).write_text("old")
+    out = _build(tmp_path, _tiny_levels(), tiles=True)
+    h = out.name
+    assert len(h) == 10 and all(c in "0123456789abcdef" for c in h)
+    assert json.loads((site / "current.json").read_text()) == {"version": h, "base": f"data/{h}/"}
+    assert sorted(p.name for p in site.iterdir()) == sorted([h, "current.json", "fixtures"])
+
+    index = json.loads((out / "index.json").read_text())
+    assert index["version"] == h
+    text = (out / "index.json").read_text()
+    assert text.count(h) == 1  # only the version field names the hash
+    for p in _index_paths(index) + [index["tiles"]["url"]]:
+        assert not p.startswith(("/", "data/", "http")) and ".." not in p, p
+    for p in _index_paths(index):
+        assert (out / p).is_file(), p
+    for name in ("stats.json", "layers.json"):
+        assert (out / name).is_file()
+    assert index["levels"]["h81"]["ids"] == "hex/h81.ids.bin"
+    assert index["levels"]["h81"]["sparse"] == "hex/h81.sparse.bin"
+    assert index["levels"]["gm"]["ids"] == "admin/gm.ids.json"
+    assert index["levels"]["gm"]["sparse"] is None
+    assert index["levels"]["bu"]["layers"]["density"]["file"] == "values/bu/density.bin"
+    assert index["tiles"] == {"url": "tiles/{z}/{x}/{y}.pbf", "minzoom": 4, "maxzoom": 13,
+                              "layers": {"gm": [4, 9], "wk": [9, 12], "bu": [11, 13]}}
+    tile_files = [p for p in out.rglob("*.pbf")]
+    assert tile_files and all(p.relative_to(out).parts[0] == "tiles" for p in tile_files)
+    # files.txt lists every file in the hash dir, relative, for the CDN warm-up.
+    listed = (out / "files.txt").read_text().split()
+    actual = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+    assert sorted(listed) == actual
+
+
+def test_hash_changes_with_content(tmp_path):
+    a = _build(tmp_path, _tiny_levels(), name="a")
+    b = _build(tmp_path, _tiny_levels(), name="b")
+    c = _build(tmp_path, _tiny_levels(density_shift=1.0), name="c")
+    assert a.name == b.name
+    assert c.name != a.name
+    # The name is reproducible from the published files (index version blanked).
+    assert export.content_hash(a) == a.name
+    assert export.content_hash(c) == c.name
+    # Re-exporting into the same site dir replaces the old hash dir.
+    d = _build(tmp_path, _tiny_levels(density_shift=1.0), name="a")
+    assert d.name == c.name and not a.exists()
+
+
+def test_values_sparse_and_names_tiny(tmp_path):
+    levels = _tiny_levels()
+    out = _build(tmp_path, levels)
+    index = json.loads((out / "index.json").read_text())
+    hx = levels["h81"]
+    e = index["levels"]["h81"]
+    assert e["count"] == len(hx)
+    assert set(e["layers"]) == {"pop", "density", "lbm", "homes"}  # homes: card no-data reason
+    q, r = packing.decode_ids((out / e["ids"]).read_bytes())
+    assert [f"h81_{a}_{b}" for a, b in zip(q, r)] == list(hx["id"])
+    sparse = packing.unpack_bitset((out / e["sparse"]).read_bytes(), e["count"])
+    assert sparse.tolist() == list(hx["sparse"])
+    lbm = e["layers"]["lbm"]
+    assert lbm["step"] == pytest.approx(0.001)
+    v = packing.dequantise(np.frombuffer((out / lbm["file"]).read_bytes(), "<u2"), lbm["offset"], lbm["step"])
+    assert v == pytest.approx(np.round(hx["lbm"].to_numpy(), 3), abs=1e-9)
+    pop = e["layers"]["pop"]
+    # 477,903 people do not fit Uint16 at step 1: Uint32 at step 1, exact.
+    assert pop["type"] == "u32" and pop["step"] == 1
+    codes = np.frombuffer((out / pop["file"]).read_bytes(), "<u4")
+    assert packing.dequantise(codes, pop["offset"], pop["step"]) == pytest.approx(np.round(hx["pop"].to_numpy()), abs=1e-9)
+    assert "type" not in e["layers"]["density"]  # u16 when absent
+    d = e["layers"]["density"]
+    dv = packing.dequantise(np.frombuffer((out / d["file"]).read_bytes(), "<u2"), d["offset"], d["step"])
+    assert np.isnan(dv[0]) and not np.isnan(dv[1:]).any()
+
+    gm_ids = json.loads((out / "admin/gm.ids.json").read_text())
+    wk_ids = json.loads((out / "admin/wk.ids.json").read_text())
+    bu_ids = json.loads((out / "admin/bu.ids.json").read_text())
+    assert gm_ids == ["GM0344", "GM0307"] and bu_ids == list(levels["bu"]["id"])
+    names = json.loads((out / index["names"]).read_text())
+    assert names["gm"] == [["Utrecht", None, None, None], ["Amersfoort", None, None, None]]
+    assert names["wk"][1] == ["Centrum", 1, None, None]
+    assert names["bu"][2] == [None, 1, 1, None]
+    assert names["bu"][0] == ["Domplein", 0, 0, None]
+    assert names["h81"][0] == [0, 0, 1]
+    assert names["h81"][-1] == [None, None, None]
+
+
+LEVEL_FILE = config.BUILD / "level_h1.parquet"
+
+
+@pytest.mark.skipif(not LEVEL_FILE.exists(), reason="level parquets not built")
+def test_ids_order_matches_values(tmp_path):
+    contract_layers = export.contract()["layers"]
+    rng = np.random.default_rng(3)
+    for level in ("h1", "bu"):
+        df = export.load_level(level)
+        entry = export.write_level(tmp_path, level, df, contract_layers)
+        if level in config.LEVELS_HEX:
+            q, r = packing.decode_ids((tmp_path / entry["ids"]).read_bytes())
+            ids = [f"{level}_{a}_{b}" for a, b in zip(q, r)]
+            sparse = packing.unpack_bitset((tmp_path / entry["sparse"]).read_bytes(), entry["count"])
+        else:
+            ids = json.loads((tmp_path / entry["ids"]).read_text())
+        assert entry["count"] == len(df) == len(ids)
+        by_id = df.set_index("id")
+        pick = rng.choice(len(ids), 50, replace=False)
+        for name, layer in entry["layers"].items():
+            codes = np.frombuffer((tmp_path / layer["file"]).read_bytes(),
+                                  "<u4" if layer.get("type") == "u32" else "<u2")
+            assert len(codes) == len(ids)
+            vals = packing.dequantise(codes, layer["offset"], layer["step"])
+            for i in pick:
+                want = by_id.at[ids[i], name]
+                if pd.isna(want):
+                    assert np.isnan(vals[i]), (level, name, ids[i])
+                else:
+                    assert abs(vals[i] - want) <= layer["step"] / 2 + 1e-6, (level, name, ids[i])
+        if level in config.LEVELS_HEX:
+            for i in pick:
+                assert bool(sparse[i]) == bool(by_id.at[ids[i], "sparse"])
+
+
+@pytest.mark.skipif(not LEVEL_FILE.exists(), reason="level parquets not built")
+def test_numbers_unchanged_real_data(tmp_path):
+    """Every value file at every level decodes to exactly what the old tiles
+    carried (round(v, decimals)); counts are exact integers."""
+    contract_layers = export.contract()["layers"]
+    for level in config.LEVELS:
+        df = export.load_level(level)
+        entry = export.write_level(tmp_path, level, df, contract_layers)
+        for name, layer in entry["layers"].items():
+            u32 = layer.get("type") == "u32"
+            assert layer.get("type", "u16") in ("u16", "u32")
+            codes = np.frombuffer((tmp_path / layer["file"]).read_bytes(), "<u4" if u32 else "<u2")
+            got = packing.dequantise(codes, layer["offset"], layer["step"])
+            want = np.round(df[name].to_numpy(dtype=float), export._decimals(name) or 0)
+            assert np.array_equal(np.isnan(got), np.isnan(want)), (level, name)
+            ok = ~np.isnan(want)
+            assert np.abs(got[ok] - want[ok]).max(initial=0) < 1e-6, (level, name, layer)
+            if name in export.INT_FIELDS:
+                assert layer["step"] == 1, (level, name)
+
+
+def test_gm_low_zoom_run_is_coarser():
+    runs = export.tile_runs()
+    gm = [r for r in runs if r[0] == "gm"]
+    assert [(lo, hi) for _, lo, hi, _ in gm] == [(4, 7), (8, 9)]
+    low_extra = gm[0][3]
+    assert "-D9" in low_extra and "-d9" in low_extra and "--simplification=2" in low_extra
+    assert gm[1][3] == []
+    assert [(lvl, lo, hi) for lvl, lo, hi, _ in runs if lvl != "gm"] == [("wk", 9, 12), ("bu", 11, 13)]
+    args = export.tippecanoe_args("gm", 4, 7, gm[0][3], Path("a"), Path("b"))
+    assert "--detect-shared-borders" in args and "-Z4" in args and "-z7" in args
+
+
+def _decode_tile(path: Path, z: int, x: int, y: int) -> dict:
+    res = subprocess.run(["tippecanoe-decode", str(path), str(z), str(x), str(y)],
+                         check=True, capture_output=True, text=True)
+    return json.loads(res.stdout)
+
+
+@pytest.mark.skipif(not HAVE_TIPPECANOE, reason="tippecanoe not installed")
+def test_admin_tiles_geometry_only(tmp_path):
+    levels = _tiny_levels()
+    out = tmp_path / "tiles"
+    export.admin_tiles({k: levels[k] for k in ("gm", "wk", "bu")}, out)
+    assert not (out / "metadata.json").exists()
+    zooms = sorted(int(p.name) for p in out.iterdir())
+    assert zooms == list(range(4, 14))
+
+    def layers_at(z: int) -> set[str]:
+        names = set()
+        for p in (out / str(z)).rglob("*.pbf"):
+            data = p.read_bytes()
+            assert data[:2] != b"\x1f\x8b"  # uncompressed MVT
+            x, y = int(p.parent.name), int(p.stem)
+            for layer in _decode_tile(p, z, x, y)["features"]:
+                names.add(layer["properties"]["layer"])
+                for f in layer["features"]:
+                    props = f["properties"]
+                    assert set(props) == {"id", "i"}, props
+                    assert isinstance(props["i"], int) and isinstance(props["id"], str)
+                    ids = list(levels[layer["properties"]["layer"]]["id"])
+                    assert ids[props["i"]] == props["id"]
+        return names
+
+    assert layers_at(4) == {"gm"}
+    assert layers_at(9) == {"gm", "wk"}
+    assert layers_at(10) == {"wk"}
+    assert layers_at(11) == {"wk", "bu"}
+    assert layers_at(13) == {"bu"}
+
+
+def test_per_layer_stats_reassemble(tmp_path):
+    stats = {"density": {"h81": {"p2": 1, "p98": 9}, "gm": {"p2": 2}}, "lbm": {"bu": {"p2": 3.7}}, "p_solar": {}}
+    site = tmp_path / "site"
+    site.mkdir()
+    out = export.write_versioned(site, _tiny_levels(), LAYERS, {"stats.json": stats}, tiles=False)
+    index = json.loads((out / "index.json").read_text())
+    assert index["stats"] == "stats/{layer}.json"
+    whole = json.loads((out / "stats.json").read_text())
+    parts = {}
+    for p in sorted((out / "stats").glob("*.json")):
+        parts[p.stem] = json.loads(p.read_text())
+    assert parts == whole == stats
+    for layer in stats:
+        assert (out / index["stats"].replace("{layer}", layer)).is_file()
+    assert "stats/density.json" in (out / "files.txt").read_text().split()
