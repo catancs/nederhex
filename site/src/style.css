@@ -104,6 +104,120 @@ button, select { font: inherit; color: inherit; }
 .lang-btn[aria-pressed="true"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); border-radius: 0; }
 .lang-btn:hover { color: var(--ink); }
 
+.brand-tools { position: relative; display: flex; align-items: center; gap: 8px; }
+.share-slot:empty { display: none; }
+
+/* Share ----------------------------------------------------------------- */
+.share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.share-btn:hover, .share-btn[aria-expanded="true"] { border-color: var(--ink-3); }
+.share-icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.share-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: grid;
+  width: min(290px, calc(100vw - 32px));
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(27, 36, 48, 0.08), 0 10px 28px -10px rgba(27, 36, 48, 0.32);
+}
+.share-item {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 14.5px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.share-item:hover { background: var(--paper); }
+.share-fallback { display: grid; gap: 6px; padding: 8px 8px 6px; border-top: 1px solid var(--rule); margin-top: 4px; }
+.share-field-label { font-size: 12.5px; color: var(--ink-2); }
+.share-field {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--ink-3);
+  border-radius: 6px;
+  background: var(--paper);
+  font: 13px/1.4 var(--font);
+  color: var(--ink);
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.share-field:focus { outline: none; box-shadow: 0 0 0 3px rgba(47, 105, 135, 0.15); }
+.share-toast {
+  position: fixed;
+  top: 18px;
+  left: calc(var(--panel-w) + (100vw - var(--panel-w)) / 2);
+  z-index: 20;
+  margin: 0;
+  padding: 7px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #fff;
+  background: var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 6px 16px -6px rgba(27, 36, 48, 0.5);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -4px);
+  transition: opacity 0.18s, transform 0.18s var(--ease);
+}
+.share-toast:empty { visibility: hidden; }
+.share-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+
+/* First-visit hint -------------------------------------------------------- */
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 10px;
+  padding: 4px 4px 4px 12px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--note);
+  border: 1px solid #cfdde2;
+  border-radius: 10px;
+  transition: opacity 0.25s;
+}
+.hint.is-leaving { opacity: 0; }
+.hint-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.hint-close:hover { color: var(--ink); background: rgba(255, 255, 255, 0.6); }
+
 /* Layer picker ---------------------------------------------------------- */
 .picker { display: flex; flex-direction: column; gap: 8px; }
 .picker-label { font-size: 13px; color: var(--ink-2); }
@@ -629,6 +743,40 @@ button, select { font: inherit; color: inherit; }
   .panel[data-sheet="collapsed"] .lg-bars { height: 36px; }
   .slot-brand { display: flex; align-items: center; }
   .slot-brand > .brand { flex: 1; min-width: 0; }
+  .share-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .share-btn {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: -10px -4px -4px 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink-2);
+  }
+  .share-icon { width: 20px; height: 20px; }
+  .brand-tools { gap: 2px; }
+  /* the brand row sits in the sheet: the menu opens upwards, over the map */
+  .share-menu { top: auto; bottom: calc(100% + 12px); }
+  /* expanded sheet: the brand row is near the top, so the menu drops into the sheet */
+  .panel[data-sheet="expanded"] .share-menu { top: calc(100% + 6px); bottom: auto; }
+  .share-toast { top: calc(64px + env(safe-area-inset-top)); left: 50%; }
+  .hint {
+    position: absolute;
+    right: 10px;
+    bottom: calc(var(--peek) + 52px);
+    max-width: calc(100% - 20px);
+    margin: 0;
+    box-shadow: 0 1px 2px rgba(27, 36, 48, 0.08), 0 6px 18px -8px rgba(27, 36, 48, 0.25);
+  }
+  .hint-close { width: 44px; height: 44px; margin: -6px -4px -6px 0; }
   .search-open {
     display: grid;
     place-items: center;
@@ -669,3 +817,6 @@ button, select { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* iOS Safari zooms into focused text fields under 16px; the share fallback is focused on every tap. */
+@media (pointer: coarse) { .share-field { font-size: 16px; } }
