@@ -1,0 +1,409 @@
+{
+  "url": "https://nederhex.netlify.app/",
+  "date": "2026-12-02T13:09:13.681Z",
+  "tool": "site/scripts/perf.mjs",
+  "browser": {
+    "name": "chromium",
+    "version": "149.0.7827.55",
+    "args": [
+      "--enable-gpu",
+      "--use-angle=metal",
+      "--ignore-gpu-blocklist",
+      "--enable-webgl"
+    ],
+    "headless": "new"
+  },
+  "device": {
+    "viewport": {
+      "width": 412,
+      "height": 823
+    },
+    "deviceScaleFactor": 1.75,
+    "isMobile": true,
+    "hasTouch": true,
+    "locale": "en-US",
+    "userAgent": "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+  },
+  "cpu_throttle": 4,
+  "network_profiles": {
+    "fast4g": {
+      "label": "Fast 4G",
+      "latency": 165,
+      "downloadThroughput": 1012500,
+      "uploadThroughput": 168750
+    },
+    "slow4g": {
+      "label": "Slow 4G",
+      "latency": 562.5,
+      "downloadThroughput": 180000,
+      "uploadThroughput": 84375
+    }
+  },
+  "interactions": {
+    "zoom_transition": {
+      "from": {
+        "lon": 5.12,
+        "lat": 52.09,
+        "zoom": 7
+      },
+      "to": {
+        "lon": 5.12,
+        "lat": 52.09,
+        "zoom": 10.2
+      }
+    },
+    "layer_switch": {
+      "layer": "income",
+      "zoom": 10.2
+    },
+    "layer_switch_z7": {
+      "layer": "woz",
+      "zoom": 7
+    }
+  },
+  "fast4g": {
+    "median": {
+      "runs": 3,
+      "first_hex_ms": 3893,
+      "first_hex_ms_range": [
+        3818,
+        4247
+      ],
+      "first_idle_ms": 4524,
+      "first_idle_ms_range": [
+        4390,
+        4889
+      ],
+      "zoom_transition_ms": 910,
+      "zoom_transition_ms_range": [
+        671,
+        1757
+      ],
+      "zoom_transition_own_data_bytes": 174375,
+      "zoom_transition_own_data_bytes_range": [
+        174345,
+        174408
+      ],
+      "layer_switch_ms": 314,
+      "layer_switch_ms_range": [
+        314,
+        320
+      ],
+      "layer_switch_z7_ms": 315,
+      "layer_switch_z7_ms_range": [
+        313,
+        316
+      ],
+      "bytes_own_data_first_paint": 227739,
+      "bytes_own_data_first_paint_range": [
+        227736,
+        227745
+      ],
+      "requests_first_paint": 7,
+      "requests_first_paint_range": [
+        7,
+        7
+      ],
+      "bytes_app_first_paint": 316824,
+      "bytes_app_first_paint_range": [
+        316707,
+        317167
+      ],
+      "bytes_basemap_first_paint": 1542075,
+      "bytes_basemap_first_paint_range": [
+        1542049,
+        1542084
+      ],
+      "requests_basemap_first_paint": 15,
+      "requests_basemap_first_paint_range": [
+        15,
+        15
+      ],
+      "bytes_own_data_first_idle": 227739,
+      "bytes_own_data_first_idle_range": [
+        227736,
+        227745
+      ],
+      "requests_own_data_first_idle": 7,
+      "requests_own_data_first_idle_range": [
+        7,
+        7
+      ],
+      "bytes_basemap_first_idle": 1542075,
+      "bytes_basemap_first_idle_range": [
+        1542049,
+        1542084
+      ]
+    },
+    "runs": [
+      {
+        "run": 1,
+        "profile": "fast4g",
+        "first_hex_ms": 4247,
+        "first_hex_method": "poll",
+        "first_hex_features": 219,
+        "first_idle_ms": 4889,
+        "zoom_transition_ms": 671,
+        "zoom_transition_own_data_bytes": 174408,
+        "layer_switch_ms": 320,
+        "layer_switch_z7_ms": 315,
+        "bytes_own_data_first_paint": 227736,
+        "requests_first_paint": 7,
+        "bytes_app_first_paint": 317167,
+        "requests_app_first_paint": 7,
+        "bytes_basemap_first_paint": 1542049,
+        "requests_basemap_first_paint": 15,
+        "bytes_own_data_first_idle": 227736,
+        "requests_own_data_first_idle": 7,
+        "bytes_basemap_first_idle": 1542049,
+        "requests_basemap_first_idle": 15,
+        "own_data_first_paint_paths": [
+          "/data/layers.json",
+          "/data/stats.json",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 21
+        },
+        "failed_requests": 0,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      },
+      {
+        "run": 2,
+        "profile": "fast4g",
+        "first_hex_ms": 3818,
+        "first_hex_method": "poll",
+        "first_hex_features": 219,
+        "first_idle_ms": 4390,
+        "zoom_transition_ms": 1757,
+        "zoom_transition_own_data_bytes": 174375,
+        "layer_switch_ms": 314,
+        "layer_switch_z7_ms": 313,
+        "bytes_own_data_first_paint": 227739,
+        "requests_first_paint": 7,
+        "bytes_app_first_paint": 316707,
+        "requests_app_first_paint": 7,
+        "bytes_basemap_first_paint": 1542084,
+        "requests_basemap_first_paint": 15,
+        "bytes_own_data_first_idle": 227739,
+        "requests_own_data_first_idle": 7,
+        "bytes_basemap_first_idle": 1542084,
+        "requests_basemap_first_idle": 15,
+        "own_data_first_paint_paths": [
+          "/data/layers.json",
+          "/data/stats.json",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 21
+        },
+        "failed_requests": 0,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      },
+      {
+        "run": 3,
+        "profile": "fast4g",
+        "first_hex_ms": 3893,
+        "first_hex_method": "poll",
+        "first_hex_features": 219,
+        "first_idle_ms": 4524,
+        "zoom_transition_ms": 910,
+        "zoom_transition_own_data_bytes": 174345,
+        "layer_switch_ms": 314,
+        "layer_switch_z7_ms": 316,
+        "bytes_own_data_first_paint": 227745,
+        "requests_first_paint": 7,
+        "bytes_app_first_paint": 316824,
+        "requests_app_first_paint": 7,
+        "bytes_basemap_first_paint": 1542075,
+        "requests_basemap_first_paint": 15,
+        "bytes_own_data_first_idle": 227745,
+        "requests_own_data_first_idle": 7,
+        "bytes_basemap_first_idle": 1542075,
+        "requests_basemap_first_idle": 15,
+        "own_data_first_paint_paths": [
+          "/data/layers.json",
+          "/data/stats.json",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 21
+        },
+        "failed_requests": 0,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      }
+    ]
+  },
+  "slow4g": {
+    "median": {
+      "runs": 1,
+      "first_hex_ms": 15478,
+      "first_idle_ms": 17006,
+      "zoom_transition_ms": 2878,
+      "zoom_transition_own_data_bytes": 174488,
+      "layer_switch_ms": 318,
+      "layer_switch_z7_ms": 319,
+      "bytes_own_data_first_paint": 227795,
+      "requests_first_paint": 7,
+      "bytes_app_first_paint": 316834,
+      "bytes_basemap_first_paint": 1542117,
+      "requests_basemap_first_paint": 15,
+      "bytes_own_data_first_idle": 227795,
+      "requests_own_data_first_idle": 7,
+      "bytes_basemap_first_idle": 1542117
+    },
+    "runs": [
+      {
+        "run": 1,
+        "profile": "slow4g",
+        "first_hex_ms": 15478,
+        "first_hex_method": "poll",
+        "first_hex_features": 219,
+        "first_idle_ms": 17006,
+        "zoom_transition_ms": 2878,
+        "zoom_transition_own_data_bytes": 174488,
+        "layer_switch_ms": 318,
+        "layer_switch_z7_ms": 319,
+        "bytes_own_data_first_paint": 227795,
+        "requests_first_paint": 7,
+        "bytes_app_first_paint": 316834,
+        "requests_app_first_paint": 7,
+        "bytes_basemap_first_paint": 1542117,
+        "requests_basemap_first_paint": 15,
+        "bytes_own_data_first_idle": 227795,
+        "requests_own_data_first_idle": 7,
+        "bytes_basemap_first_idle": 1542117,
+        "requests_basemap_first_idle": 15,
+        "own_data_first_paint_paths": [
+          "/data/layers.json",
+          "/data/stats.json",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles",
+          "/data/nederhex.pmtiles"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 21
+        },
+        "failed_requests": 0,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      }
+    ]
+  },
+  "lighthouse": {
+    "median_score": 100,
+    "median_tbt_ms": 38.5,
+    "runs": [
+      {
+        "version": "13.6.0",
+        "form_factor": "mobile",
+        "throttling_method": "simulate",
+        "throttling": {
+          "rttMs": 150,
+          "throughputKbps": 1638.4,
+          "requestLatencyMs": 562.5,
+          "downloadThroughputKbps": 1474.5600000000002,
+          "uploadThroughputKbps": 675,
+          "cpuSlowdownMultiplier": 4
+        },
+        "score": 100,
+        "fcp_ms": 799,
+        "lcp_ms": 799,
+        "tbt_ms": 52,
+        "si_ms": 2210,
+        "cls": 0.0004073122593891681,
+        "total_byte_weight": 2134857
+      },
+      {
+        "version": "13.6.0",
+        "form_factor": "mobile",
+        "throttling_method": "simulate",
+        "throttling": {
+          "rttMs": 150,
+          "throughputKbps": 1638.4,
+          "requestLatencyMs": 562.5,
+          "downloadThroughputKbps": 1474.5600000000002,
+          "uploadThroughputKbps": 675,
+          "cpuSlowdownMultiplier": 4
+        },
+        "score": 100,
+        "fcp_ms": 842,
+        "lcp_ms": 842,
+        "tbt_ms": 3,
+        "si_ms": 2268,
+        "cls": 0.002822010960990929,
+        "total_byte_weight": 2135141
+      },
+      {
+        "version": "13.6.0",
+        "form_factor": "mobile",
+        "throttling_method": "simulate",
+        "throttling": {
+          "rttMs": 150,
+          "throughputKbps": 1638.4,
+          "requestLatencyMs": 562.5,
+          "downloadThroughputKbps": 1474.5600000000002,
+          "uploadThroughputKbps": 675,
+          "cpuSlowdownMultiplier": 4
+        },
+        "score": 100,
+        "fcp_ms": 800,
+        "lcp_ms": 800,
+        "tbt_ms": 83,
+        "si_ms": 2121,
+        "cls": 0.0013031210636089757,
+        "total_byte_weight": 2134587
+      },
+      {
+        "version": "13.6.0",
+        "form_factor": "mobile",
+        "throttling_method": "simulate",
+        "throttling": {
+          "rttMs": 150,
+          "throughputKbps": 1638.4,
+          "requestLatencyMs": 562.5,
+          "downloadThroughputKbps": 1474.5600000000002,
+          "uploadThroughputKbps": 675,
+          "cpuSlowdownMultiplier": 4
+        },
+        "score": 100,
+        "fcp_ms": 802,
+        "lcp_ms": 802,
+        "tbt_ms": 25,
+        "si_ms": 2139,
+        "cls": 0.002822010960990929,
+        "total_byte_weight": 2134769
+      }
+    ],
+    "note": "Run 1 came with the baseline session, runs 2 to 4 from a separate --runs 0 --lighthouse --lighthouse-runs 3 call a few minutes later. An exploratory run earlier the same day scored 72 (TBT 2038 ms) while the machine was busy; Lighthouse simulated throttling is sensitive to host load."
+  }
+}

@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { formatValue } from "../format";
 import { sparseApplies } from "../layers";
-import type { Props } from "../map";
+import type { Props } from "../place";
 import type { Layer, LayersFile, LevelId } from "../types";
 import { h } from "./dom";
 

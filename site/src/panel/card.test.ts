@@ -43,7 +43,13 @@ describe("card", () => {
     const gaveUp = cardModel({ contract, stats: {}, layer: layer("density"), level: "gm", id: "GM0344", props: null, lang: "en", fallbackName: "Utrecht", unavailable: true });
     expect(gaveUp.loading).toBe(false);
     expect(gaveUp.unavailable).toBe(true);
+    expect(gaveUp.failed).toBe(false);
     expect(gaveUp.title).toBe("Utrecht");
+    // the details failed to load (names.json): the card says so rather than asking to zoom in
+    const failed = cardModel({ contract, stats: {}, layer: layer("density"), level: "gm", id: "GM0344", props: null, lang: "en", unavailable: true, failed: true });
+    expect(failed.unavailable).toBe(true);
+    expect(failed.failed).toBe(true);
+    expect(failed.loading).toBe(false);
   });
 
   it("Leefbaarometer shows the official class next to the score", () => {

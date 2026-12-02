@@ -1,7 +1,7 @@
 import { formatValue } from "../format";
 import { label, t } from "../i18n";
 import { classLabelFor, colourFor, scaleFor, sparseApplies, SPARSE_COLOUR, yearFor } from "../layers";
-import type { Props } from "../map";
+import type { Props } from "../place";
 import type { Lang, Layer, LayersFile, LevelId, Stats } from "../types";
 import { HEX_LEVELS } from "../types";
 import { h } from "../ui/dom";
@@ -45,19 +45,25 @@ export interface CardInput {
   layer: Layer;
   level: LevelId;
   id: string;
-  /** Feature properties; null while the place's tile is not loaded yet. */
+  /** Place figures; null while they load from the value files. */
   props: Props | null;
   lang: Lang;
   /** Name to show while loading (from the search index). */
   fallbackName?: string;
   /** True when the place's figures could not be read (gave up after retries). */
   unavailable?: boolean;
+  /** With `unavailable`: the details failed to load (a network fault), so the card does not ask to zoom in. */
+  failed?: boolean;
+  /** Class tolerance (half the value file's step), see layers.classIndex. */
+  tol?: number;
 }
 
 export interface CardModel {
   loading: boolean;
   /** Figures could not be loaded; the card asks to zoom in instead of spinning. */
   unavailable: boolean;
+  /** With `unavailable`: the details could not be loaded; the card says so instead of asking to zoom in. */
+  failed: boolean;
   title: string;
   kind: string;
   parents: string;
@@ -91,6 +97,7 @@ export function cardModel(inp: CardInput): CardModel {
   const base: CardModel = {
     loading: props === null && !inp.unavailable,
     unavailable: props === null && !!inp.unavailable,
+    failed: props === null && !!inp.unavailable && !!inp.failed,
     title: inp.fallbackName ?? (isHex ? kind : inp.id),
     // a hex title already says "Hexagon of 1 km²"; the line above gives the place
     kind: isHex ? "" : kind,
@@ -122,8 +129,8 @@ export function cardModel(inp: CardInput): CardModel {
     base.swatch = base.nodata.kind === "sparse" ? SPARSE_COLOUR : null;
   } else {
     base.value = formatValue(layer, v, lang);
-    base.classLabel = classLabelFor(layer, v, lang);
-    base.swatch = colourFor(scaleFor(layer, level, stats), v);
+    base.classLabel = classLabelFor(layer, v, lang, inp.tol ?? 0);
+    base.swatch = colourFor(scaleFor(layer, level, stats), v, inp.tol ?? 0);
     const s = stats[layer.id]?.[level];
     const p = s ? standing(s.bins, s.counts, v) : null;
     if (p !== null) {
@@ -184,7 +191,7 @@ export function createCard(onClear: () => void) {
 
     const parts: Node[] = [head];
     if (m.unavailable) {
-      parts.push(h("p", { class: "card-reason" }, t("card.unavailable")));
+      parts.push(h("p", { class: "card-reason" }, t(m.failed ? "card.failed" : "card.unavailable")));
     } else if (m.loading) {
       parts.push(h("p", { class: "card-loading" }, h("span", { class: "card-pulse", "aria-hidden": "true" }), t("card.loading")));
     } else if (m.value !== null) {

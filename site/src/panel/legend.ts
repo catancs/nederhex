@@ -78,6 +78,8 @@ export interface LegendState {
   /** Value of the selected place when it is at the level on screen. */
   selected: number | null;
   lang: Lang;
+  /** Class tolerance (half the value file's step), see layers.classIndex. */
+  tol?: number;
 }
 
 export interface LegendDeps {
@@ -284,7 +286,7 @@ export function createLegend(deps: LegendDeps) {
       foot.hidden = notes.length === 0;
     }
     if (classes) {
-      const i = st.selected === null ? -1 : classIndex(layer, st.selected);
+      const i = st.selected === null ? -1 : classIndex(layer, st.selected, st.tol ?? 0);
       body.querySelectorAll<HTMLElement>(".lg-class").forEach((r) => r.classList.toggle("is-here", Number(r.dataset.class) === i));
     } else if (usable) {
       marksFor(st, s);

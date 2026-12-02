@@ -1,35 +1,12 @@
 import type { ExpressionSpecification } from "maplibre-gl";
-import type { Layer, LayersFile, LevelId, Stats } from "./types";
+import type { Layer, LevelId, Stats } from "./types";
 import { ABOVE, BELOW, SCORE, SEQ, sample, spread } from "./palette";
 import { HEX_LEVELS } from "./types";
 
 export type { Layer } from "./types";
 
-const dataUrl = (file: string) => `${import.meta.env?.BASE_URL ?? "/"}data/${file}`;
-
-let contract: LayersFile | null = null;
-
-export async function loadContract(): Promise<LayersFile> {
-  if (contract) return contract;
-  const res = await fetch(dataUrl("layers.json"));
-  if (!res.ok) throw new Error(`layers.json: HTTP ${res.status}`);
-  contract = (await res.json()) as LayersFile;
-  return contract;
-}
-
-export async function loadLayers(): Promise<Layer[]> {
-  return (await loadContract()).layers;
-}
-
-export async function loadStats(): Promise<Stats> {
-  try {
-    const res = await fetch(dataUrl("stats.json"));
-    if (!res.ok) return {};
-    return (await res.json()) as Stats;
-  } catch {
-    return {};
-  }
-}
+/** Colour of the "very few residents" class on the map and in the legend. */
+export const SPARSE_COLOUR = "#dcd9cc";
 
 /** One stop of a colour scale: values at or above `value` get `color`. */
 export type Stop = { value: number; color: string };
@@ -91,18 +68,23 @@ export function scaleFor(layer: Layer, level: LevelId | string, stats: Stats): S
   };
 }
 
-/** Which class (0-based) a value falls in for fixed breaks; -1 without breaks. */
-export function classIndex(layer: Layer, v: number): number {
+/**
+ * Which class (0-based) a value falls in for fixed breaks; -1 without breaks.
+ * `tol` (half the quantisation step of the value file) keeps a value that
+ * sits on a break, but decoded as offset + code * step with float error just
+ * under it, in the upper class, as the exact tile values were.
+ */
+export function classIndex(layer: Layer, v: number, tol = 0): number {
   const b = layer.breaks;
   if (!Array.isArray(b) || b.length === 0) return -1;
   let i = 0;
-  while (i < b.length && v >= b[i]) i++;
+  while (i < b.length && v >= b[i] - tol) i++;
   return i;
 }
 
 /** Official class label for a value (e.g. Leefbaarometer "goed"), when the contract has them. */
-export function classLabelFor(layer: Layer, v: number, lang: "nl" | "en"): string | null {
-  const i = classIndex(layer, v);
+export function classLabelFor(layer: Layer, v: number, lang: "nl" | "en", tol = 0): string | null {
+  const i = classIndex(layer, v, tol);
   const l = i >= 0 ? layer.class_labels?.[i] : undefined;
   return l ? l[lang] || l.nl : null;
 }
@@ -116,12 +98,12 @@ export function yearFor(layer: Layer, level: LevelId | string): string {
   return String(y);
 }
 
-/** Colour for a single value (for legends, cards and histograms). */
-export function colourFor(scale: Scale, v: number): string {
+/** Colour for a single value (for legends, cards and histograms); `tol` as in `classIndex`. */
+export function colourFor(scale: Scale, v: number, tol = 0): string {
   if (scale.kind === "flat") return scale.color;
   if (scale.kind === "classes") {
     let c = scale.base;
-    for (const s of scale.stops) if (v >= s.value) c = s.color;
+    for (const s of scale.stops) if (v >= s.value - tol) c = s.color;
     return c;
   }
   const st = scale.stops;
@@ -135,31 +117,97 @@ export function colourFor(scale: Scale, v: number): string {
   return st[st.length - 1].color;
 }
 
+/** Feature state per place (set by the map from the value files): `v` value, `k` kind. */
+const V: ExpressionSpecification = ["to-number", ["feature-state", "v"], 0];
+/** k: 0 value, 1 no data (hatched), 2 very few residents; -1 while the values are not loaded. */
+const K: ExpressionSpecification = ["to-number", ["coalesce", ["feature-state", "k"], -1]];
+
+export const TRANSPARENT = "rgba(0,0,0,0)";
+
 /**
- * MapLibre `fill-color` for a layer at a level. Only used on features that
- * have the field (tippecanoe drops nulls, so null means the key is absent);
- * those without it are drawn by a separate hatched `fill-pattern` layer, see
- * `hasValueFilter` / `noValueFilter`.
+ * The colour scale of a layer at a level as a MapLibre expression of the
+ * feature-state value. Classes compare against breaks lowered by `tol` (half
+ * the value file's step), like `classIndex`.
  */
-export function fillExpression(layer: Layer, level: LevelId | string, stats: Stats): ExpressionSpecification {
+export function fillExpression(layer: Layer, level: LevelId | string, stats: Stats, tol = 0): ExpressionSpecification {
   const scale = scaleFor(layer, level, stats);
-  const v: ExpressionSpecification = ["to-number", ["get", layer.field], 0];
   if (scale.kind === "flat") return ["literal", scale.color] as unknown as ExpressionSpecification;
-  if (scale.kind === "classes") {
-    const parts: (string | number)[] = [];
-    for (const s of scale.stops) parts.push(s.value, s.color);
-    return ["step", v, scale.base, ...parts] as ExpressionSpecification;
-  }
   const parts: (string | number)[] = [];
+  if (scale.kind === "classes") {
+    for (const s of scale.stops) parts.push(s.value - tol, s.color);
+    return ["step", V, scale.base, ...parts] as ExpressionSpecification;
+  }
   for (const s of scale.stops) parts.push(s.value, s.color);
-  return ["interpolate", ["linear"], v, ...parts] as ExpressionSpecification;
+  return ["interpolate", ["linear"], V, ...parts] as ExpressionSpecification;
 }
 
-export function hasValueFilter(layer: Layer): ExpressionSpecification {
-  return ["has", layer.field];
+/**
+ * `fill-color` of the value fill: the scale where the place has a value,
+ * transparent elsewhere (no data and sparse places have their own layers).
+ * Feature-state only, no zoom: the crossfade lives in `fill-opacity`.
+ */
+export function fillColour(layer: Layer, level: LevelId | string, stats: Stats, tol = 0): ExpressionSpecification {
+  return ["case", ["==", K, 0], fillExpression(layer, level, stats, tol), TRANSPARENT];
 }
-export function noValueFilter(layer: Layer): ExpressionSpecification {
-  return ["!", ["has", layer.field]];
+
+/** Feature state `l`: index (in the layer list) of the layer whose value `v` holds; -1 when unset. */
+const L: ExpressionSpecification = ["to-number", ["coalesce", ["feature-state", "l"], -1]];
+
+/** One layer's branch of a level's `fill-color` (see `fillColourAll`). */
+export interface FillBranch {
+  layer: Layer;
+  /** The layer's position in the layer list, written as feature state `l`. */
+  index: number;
+  /** Half the value file's step at the level (see `classIndex`). */
+  tol: number;
+}
+
+/**
+ * `fill-color` of a level's value fill for every layer at once: the branch
+ * picked per place by feature state `l` is exactly `fillExpression` of that
+ * layer. Changing a data-driven paint property makes MapLibre re-lay out
+ * every tile of the source (about 300 ms for h1 on a phone, plus re-applying
+ * all 36k states to each tile); with one expression per level a layer switch
+ * only writes feature state. The expression changes only when a layer's
+ * statistics arrive (all of them come in one file at idle, after the first screen).
+ */
+export function fillColourAll(branches: FillBranch[], level: LevelId | string, stats: Stats): ExpressionSpecification {
+  if (!branches.length) return ["literal", TRANSPARENT] as unknown as ExpressionSpecification;
+  const parts: unknown[] = [];
+  for (const b of branches) parts.push(b.index, fillExpression(b.layer, level, stats, b.tol));
+  return ["case", ["==", K, 0], ["match", L, ...parts, TRANSPARENT], TRANSPARENT] as unknown as ExpressionSpecification;
+}
+
+/** `fill-color` of the "very few residents" layer. */
+export const sparseColour: ExpressionSpecification = ["case", ["==", K, 2], SPARSE_COLOUR, TRANSPARENT];
+
+/**
+ * `fill-opacity` of the hatched no-data layer (fill-pattern cannot read
+ * feature state). Feature state `p` (pending) hides the hatch of a place
+ * while the new layer's values are on their way: the hatch is then the old
+ * layer's "no data", and unlike the fills it cannot be dimmed without
+ * re-laying out the tiles (its opacity reads feature state).
+ */
+export const nodataOpacity: ExpressionSpecification = [
+  "case",
+  ["all", ["==", K, 1], ["!", ["boolean", ["feature-state", "p"], false]]],
+  0.9,
+  0,
+];
+
+/** `line-color` of the hairlines between hexes: drawn once a place has its state. */
+export const edgeColour: ExpressionSpecification = ["case", [">=", K, 0], "#f7f8f6", TRANSPARENT];
+
+/**
+ * `line-opacity` outlining places whose value lies in [min, max) (legend
+ * hover); `tol` as in `classIndex`. With `layerIndex`, only places that hold
+ * that layer's values (feature state `l`) are outlined, never another
+ * layer's values still in state while the new ones load.
+ */
+export function rangeOpacity(range: { min: number; max: number }, tol = 0, layerIndex?: number): ExpressionSpecification {
+  const conds: ExpressionSpecification[] = [["==", K, 0], [">=", V, range.min - tol], ["<", V, range.max - tol]];
+  if (layerIndex !== undefined) conds.push(["==", L, layerIndex]);
+  return ["case", ["all", ...conds], 1, 0];
 }
 
 /**
@@ -172,19 +220,4 @@ export function sparseApplies(layer: Layer, level: LevelId | string): boolean {
   return HEX_LEVELS.includes(level as LevelId) && layer.source === "cbs";
 }
 
-/** Colour of the "very few residents" class on the map and in the legend. */
-export const SPARSE_COLOUR = "#dcd9cc";
 
-const isSparse: ExpressionSpecification = ["==", ["get", "sparse"], true];
-
-/** Features drawn with the sparse fill: no value and flagged sparse. */
-export function sparseFilter(layer: Layer, level: LevelId | string): ExpressionSpecification {
-  if (!sparseApplies(layer, level)) return ["boolean", false];
-  return ["all", ["!", ["has", layer.field]], isSparse];
-}
-
-/** Hatched no-data features at a level (sparse hexes excluded where they have their own class). */
-export function noValueFilterAt(layer: Layer, level: LevelId | string): ExpressionSpecification {
-  if (!sparseApplies(layer, level)) return noValueFilter(layer);
-  return ["all", ["!", ["has", layer.field]], ["!", isSparse]];
-}

@@ -104,7 +104,7 @@ Source tables and files:
 
 - `layers.json`: the layer contract shared by the pipeline and the site.
 - `pipeline/`: the Python data pipeline (package `nederhex`, Python 3.12, uv).
-- `site/`: the web map (TypeScript, Vite, MapLibre GL, PMTiles).
+- `site/`: the web map (TypeScript, Vite, MapLibre GL).
 - `site/public/data/`: the built outputs the site reads (committed).
 - `data/raw/`, `data/build/`: downloads and intermediate files (not committed).
 - `netlify.toml`: static hosting on Netlify.
@@ -135,7 +135,42 @@ Rough sizes and times on a recent laptop:
 - First run: about an hour plus download time. Elevation (about 35 minutes,
   most of it hashing the AHN tiles) and land use (about 10 minutes) dominate;
   the other steps take seconds to a few minutes.
-- Output: `site/public/data/nederhex.pmtiles` (about 45 MB) plus small JSON files.
+- Output: a versioned data directory, about 34 MB in about 6,300 files (see
+  below).
+
+### Data format
+
+`export` writes `site/public/data/<hash>/`, named after a hash of its content,
+and `site/public/data/current.json` (`{"version", "base"}`), which points the
+site at it. Older hash directories are removed. Inside the hash directory,
+`index.json` lists every file by a path relative to that directory:
+
+- `hex/<level>.ids.bin`: Int16 LE (q, r) pairs, feature index = position;
+  `hex/<level>.sparse.bin`: bitset of "very few residents" hexes.
+- `admin/<level>.ids.json`: CBS codes in index order.
+- `values/<level>/<layer>.bin`: one Uint16 LE per feature (65535 = null),
+  value = offset + code * step with offset and step in `index.json`
+  (Uint32 for exact counts).
+- `names.json`, `stats/<layer>.json`, `stats.json`, `layers.json`,
+  `search.json`, `manifest.json`.
+- `tiles/{z}/{x}/{y}.pbf`: admin geometry only (uncompressed MVT, feature
+  properties `id` and `i`); hex polygons are built in the browser.
+- `files.txt`: every file in the directory (read by the site for the admin
+  tiles and by `scripts/warm-cdn.mjs`).
+
+Files under a hash directory never change, so they are cached for a year;
+`current.json` is cached for 60 s (`netlify.toml`). The `.bin` files are
+served as `application/x-binary`, which Netlify brotli-compresses
+(`application/octet-stream` would go out uncompressed).
+
+Warming the CDN edge with `scripts/warm-cdn.mjs` is optional and not part of a
+deploy. It helps little, since Netlify's edge has many independent cache nodes
+and the script only reaches the nearest one. If you do run it, keep it gentle:
+`node scripts/warm-cdn.mjs --base <site url>` warms only the first-visit subset
+(about 170 files) at concurrency 4. `--base` has no default, `--all` warms
+every file, and the run aborts after 10 failures in a row. On 2026-12-02 a run
+over all 6,335 files at concurrency 16 got this machine's IP blocked from
+`*.netlify.app`, production included, for about 25 minutes.
 
 ## Run the site
 
@@ -148,8 +183,9 @@ pnpm build        # static site in site/dist
 pnpm preview      # serve the build
 ```
 
-The map reads the tiles with HTTP range requests, so any static host that
-answers `Range` with `206 Partial Content` works.
+The site is fully static: any host that serves `site/dist` works.
+`?perf=1` shows a small box with the app's own timings (first hexes drawn,
+last zoom and layer switch drawn); see `docs/perf/README.md`.
 
 ## Licence
 

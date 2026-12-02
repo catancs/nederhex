@@ -1,25 +1,32 @@
 /**
  * Builds the development fixture in site/fixture/public/ (never in
- * site/public/data, which holds the real pipeline outputs): layers.json
- * (copied from the repo root), a small nederhex.pmtiles around Utrecht with
- * source-layers h81, h9, h1, gm, wk, bu, and matching stats.json,
- * search.json and manifest.json. Values are synthetic but plausible; some are
- * null on purpose (hatched no-data, the no-data reasons) and some outer hexes
- * are `sparse` (very few residents).
+ * site/public/data, which holds the real pipeline outputs), in the export v2
+ * split-data format the site reads: data/current.json pointing at a version
+ * dir with index.json, hex id lists (real EPSG:3035 q, r around Utrecht),
+ * sparse bitsets, one value file per level and layer, admin id lists,
+ * names.json, geometry-only admin tiles (tiles/{z}/{x}/{y}.pbf, properties
+ * `id` and `i`), stats.json plus stats/{layer}.json, layers.json (copied
+ * from the repo root), search.json, manifest.json and files.txt. Values are
+ * synthetic but plausible; some are null on purpose (hatched no-data, the
+ * no-data reasons) and some outer hexes are `sparse` (very few residents).
  *
  * Run: pnpm fixture   (Node 22.6+ strips types natively); serve it with
  * pnpm dev:fixture. Needs tippecanoe on PATH.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { laeaToLonLat } from "../src/geo/laea.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
 const fixturePublic = resolve(here, "../fixture/public");
-const out = join(fixturePublic, "data");
+const dataRoot = join(fixturePublic, "data");
+rmSync(dataRoot, { recursive: true, force: true });
+const out = join(dataRoot, ".building");
 mkdirSync(out, { recursive: true });
 copyFileSync(resolve(here, "../public/favicon.svg"), join(fixturePublic, "favicon.svg"));
 
@@ -49,6 +56,7 @@ for (const l of contract.layers) {
     ];
   }
 }
+mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "layers.json"), JSON.stringify(contract, null, 2) + "\n");
 
 // Local metric plane around Utrecht centraal (fixture only, not EPSG:3035).
@@ -102,41 +110,54 @@ function values(urban: number, areaKm2: number, opts: { hex: boolean }): Props {
 /** Fields from the CBS grid that are null in a sparse hex. */
 const SPARSE_NULLED = ["pop", "density", "p_0_15", "p_65plus", "hh", "hh_size", "p_single", "woz", "p_pre1945", "d_train", "income", "p_low40", "p_top20"];
 
-// Flat-top hexagons, size from area: A = 3 * sqrt(3) / 2 * a^2.
-function hexLevel(level: string, areaKm2: number, radius: number): Feature[] {
+/** EPSG:3035 x, y of a lon/lat (Newton on the site's inverse; the fixture only needs metres). */
+function lonLatToLaea(lon: number, lat: number): [number, number] {
+  let x = 3_970_000;
+  let y = 3_210_000;
+  for (let k = 0; k < 30; k++) {
+    const [lo, la] = laeaToLonLat(x, y);
+    const h = 1;
+    const [lx, ly] = laeaToLonLat(x + h, y);
+    const [mx, my] = laeaToLonLat(x, y + h);
+    const a = (lx - lo) / h, b = (mx - lo) / h, c = (ly - la) / h, d = (my - la) / h;
+    const det = a * d - b * c;
+    const ex = lon - lo, ey = lat - la;
+    x += (d * ex - b * ey) / det;
+    y += (-c * ex + a * ey) / det;
+  }
+  return [x, y];
+}
+const [UX, UY] = lonLatToLaea(LON0, LAT0);
+
+type Hex = { q: number; r: number; props: Props; dq: number; dr: number };
+
+// Flat-top axial hexes on the pipeline's grid (hexgrid.py): EPSG:3035, origin (0, 0),
+// circumradius from the area; the `radius` rings around the hex holding Utrecht.
+function hexLevel(areaKm2: number, radius: number): Hex[] {
   const a = Math.sqrt((2 * areaKm2 * 1e6) / (3 * Math.sqrt(3)));
-  const feats: Feature[] = [];
-  for (let q = -radius; q <= radius; q++) {
-    for (let r = Math.max(-radius, -q - radius); r <= Math.min(radius, -q + radius); r++) {
-      const cx = a * 1.5 * q;
-      const cy = a * Math.sqrt(3) * (r + q / 2);
-      const ring = Array.from({ length: 7 }, (_, i) => {
-        const ang = (Math.PI / 3) * (i % 6);
-        return toLonLat(cx + a * Math.cos(ang), cy + a * Math.sin(ang));
-      });
+  const q0 = Math.round(UX / (1.5 * a));
+  const r0 = Math.round(UY / (Math.sqrt(3) * a) - q0 / 2);
+  const out: Hex[] = [];
+  for (let dq = -radius; dq <= radius; dq++) {
+    for (let dr = Math.max(-radius, -dq - radius); dr <= Math.min(radius, -dq + radius); dr++) {
+      const cx = a * 1.5 * dq;
+      const cy = a * Math.sqrt(3) * (dr + dq / 2);
       const dist = Math.hypot(cx, cy) / 6000;
       const urban = Math.max(0, 1 - dist);
-      const props: Props = { id: `${level}_${q}_${r}`, level, name: null, ...values(urban, areaKm2, { hex: true }) };
-      props.land_km2 = round(areaKm2 * (0.9 + 0.1 * rnd()), 2);
+      const props: Props = { ...values(urban, areaKm2, { hex: true }) };
       props.homes = Math.round((props.hh as number) * 1.05);
-      props.elev_valid = round(0.4 + 0.6 * rnd(), 2);
-      props.gm_id = "GM0344";
-      props.gm_name = "Utrecht";
-      props.wk_id = `WK03440${1 + (((q % 4) + 4) % 4)}`;
-      props.wk_name = `Utrecht wijk ${1 + (((q % 4) + 4) % 4)}`;
-      props.bu_name = `Utrecht buurt ${1 + (((q % 4) + 4) % 4)}.${1 + (((r % 4) + 4) % 4)}`;
       // outer rural hexes: some have fewer than 5 residents per 100 m square,
       // so every count from the CBS grid is suppressed (null) and `sparse` is set
       props.sparse = false;
-      if (urban === 0 && (q + 2 * r) % 3 === 0) {
+      if (urban === 0 && (dq + 2 * dr) % 3 === 0) {
         for (const k of SPARSE_NULLED) props[k] = null;
         props.homes = null;
         props.sparse = true;
       }
-      feats.push({ type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [ring] } });
+      out.push({ q: q0 + dq, r: r0 + dr, props, dq, dr });
     }
   }
-  return feats;
+  return out;
 }
 
 // Admin: 2x2 gemeenten, each 2x2 wijken, each 2x2 buurten, around the centre.
@@ -191,22 +212,23 @@ GM.forEach((g, gi) => {
   }
 });
 
-const levels: Record<string, Feature[]> = {
-  h81: hexLevel("h81", 81, 2),
-  h9: hexLevel("h9", 9, 4),
-  h1: hexLevel("h1", 1, 6),
-  gm,
-  wk,
-  bu,
+const hexes: Record<string, Hex[]> = {
+  h81: hexLevel(81, 2),
+  h9: hexLevel(9, 4),
+  h1: hexLevel(1, 6),
+};
+const admin: Record<string, Feature[]> = { gm, wk, bu };
+/** Every level's property rows in index order (the feature index of ids, values and names). */
+const rows: Record<string, Props[]> = {
+  ...Object.fromEntries(Object.entries(hexes).map(([l, hs]) => [l, hs.map((h) => h.props)])),
+  ...Object.fromEntries(Object.entries(admin).map(([l, fs]) => [l, fs.map((f) => f.properties)])),
 };
 
 // Suppressed values: a few nulls per level (never zero), each with the cause
 // the card explains (few residents, few homes, little elevation data).
-for (const [lvl, feats] of Object.entries(levels)) {
-  feats.forEach((f, i) => {
-    const p = f.properties;
-    if (lvl !== "h81" && lvl !== "h9" && lvl !== "h1") p.homes = Math.round((p.hh as number) * 1.05);
-    if (p.elev_valid === undefined) p.elev_valid = round(0.4 + 0.6 * rnd(), 2);
+for (const [lvl, ps] of Object.entries(rows)) {
+  ps.forEach((p, i) => {
+    if (!lvl.startsWith("h")) p.homes = Math.round((p.hh as number) * 1.05);
     if (i % 5 === 3) p.income = null;
     if (i % 7 === 2 && p.sparse !== true) {
       p.p_65plus = null;
@@ -221,31 +243,90 @@ for (const [lvl, feats] of Object.entries(levels)) {
     if (i % 11 === 5) {
       p.elev_med = null;
       p.p_below_nap = null;
-      p.elev_valid = 0.1;
     }
   });
 }
 
-// Zoom ranges per source-layer, one zoom beyond each style band for overlap.
-const ZOOMS: Record<string, [number, number]> = {
-  h81: [4, 8],
-  h9: [7, 11],
-  h1: [9, 14],
-  gm: [4, 10],
-  wk: [8, 12],
-  bu: [11, 14],
+const put = (rel: string, data: string | Uint8Array) => {
+  const f = join(out, rel);
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, data);
 };
 
+// Hex id lists (Int16 LE q, r) and sparse bitsets (bit i = byte i >> 3, mask 1 << (i & 7)).
+for (const [lvl, hs] of Object.entries(hexes)) {
+  const dv = new DataView(new ArrayBuffer(hs.length * 4));
+  hs.forEach((h, i) => {
+    dv.setInt16(i * 4, h.q, true);
+    dv.setInt16(i * 4 + 2, h.r, true);
+  });
+  put(`hex/${lvl}.ids.bin`, new Uint8Array(dv.buffer));
+  const bits = new Uint8Array(Math.ceil(hs.length / 8));
+  hs.forEach((h, i) => {
+    if (h.props.sparse === true) bits[i >> 3] |= 1 << (i & 7);
+  });
+  put(`hex/${lvl}.sparse.bin`, bits);
+}
+for (const [lvl, fs] of Object.entries(admin)) put(`admin/${lvl}.ids.json`, JSON.stringify(fs.map((f) => f.properties.id)));
+
+// Value files: quantised on the field's display resolution (Uint16, or Uint32 for big counts).
+const RESOLUTION: Record<string, number> = { pop: 1, density: 1, hh: 1, homes: 1, woz: 1, hh_size: 0.01, elev_med: 0.01, lbm: 0.01 };
+type LayerFile = { file: string; offset: number; step: number; type?: "u32" };
+const levelLayers: Record<string, Record<string, LayerFile>> = {};
+const fields = [...(contract.layers as { field: string }[]).map((l) => l.field), "homes"];
+for (const [lvl, ps] of Object.entries(rows)) {
+  levelLayers[lvl] = {};
+  for (const field of fields) {
+    const vals = ps.map((p) => p[field]);
+    if (!vals.some((v) => typeof v === "number")) continue;
+    const step = RESOLUTION[field] ?? 0.1;
+    const nums = vals.filter((v): v is number => typeof v === "number");
+    const offset = Math.floor(Math.min(...nums) / step) * step;
+    const codes = vals.map((v) => (typeof v === "number" ? Math.round((v - offset) / step) : null));
+    const u32 = codes.some((c) => c !== null && c > 65534);
+    const size = u32 ? 4 : 2;
+    const dv = new DataView(new ArrayBuffer(codes.length * size));
+    codes.forEach((c, i) => {
+      if (u32) dv.setUint32(i * 4, c ?? 4294967295, true);
+      else dv.setUint16(i * 2, c ?? 65535, true);
+    });
+    const file = `values/${lvl}/${field}.bin`;
+    put(file, new Uint8Array(dv.buffer));
+    levelLayers[lvl][field] = { file, offset, step, ...(u32 ? { type: "u32" as const } : {}) };
+  }
+}
+
+// names.json: admin rows [name, gm, wk, bu] (own-level slot null), hex rows [gm, wk, bu].
+const indexIn = (lvl: string, id: unknown) => admin[lvl].findIndex((f) => f.properties.id === id);
+const names: Record<string, (string | number | null)[][]> = {
+  gm: gm.map((f) => [f.properties.name as string, null, null, null]),
+  wk: wk.map((f) => [f.properties.name as string, indexIn("gm", f.properties.gm_id), null, null]),
+  bu: bu.map((f) => [f.properties.name as string, indexIn("gm", f.properties.gm_id), indexIn("wk", f.properties.wk_id), null]),
+};
+const UTRECHT = indexIn("gm", "GM0344");
+for (const [lvl, hs] of Object.entries(hexes)) {
+  names[lvl] = hs.map((h) => {
+    const w = ((h.dq % 4) + 4) % 4;
+    const b = ((h.dr % 4) + 4) % 4;
+    return [UTRECHT, indexIn("wk", `WK03440${w + 1}`), indexIn("bu", `BU03440${w + 1}0${b + 1}`)];
+  });
+}
+put("names.json", JSON.stringify(names));
+
+// Admin tiles: geometry only (`id`, `i`), one directory of z/x/y.pbf, uncompressed.
 const tmp = mkdtempSync(join(tmpdir(), "nederhex-fixture-"));
+const TILE_ZOOMS: Record<string, [number, number]> = { gm: [4, 9], wk: [9, 12], bu: [11, 13] };
 try {
-  const args = ["-o", join(out, "nederhex.pmtiles"), "--force", "-Z4", "-z14", "-r1", "--no-feature-limit", "--no-tile-size-limit", "--quiet"];
-  for (const [lvl, feats] of Object.entries(levels)) {
+  const args = ["-e", join(out, "tiles"), "--force", "-Z4", "-z13", "-r1", "--no-feature-limit", "--no-tile-size-limit", "--no-tile-compression", "--quiet"];
+  for (const [lvl, fs] of Object.entries(admin)) {
     const file = join(tmp, `${lvl}.geojson`);
+    const feats = fs.map((f, i) => ({ type: "Feature", properties: { id: f.properties.id, i }, geometry: f.geometry }));
     writeFileSync(file, JSON.stringify({ type: "FeatureCollection", features: feats }));
-    const [minzoom, maxzoom] = ZOOMS[lvl];
+    const [minzoom, maxzoom] = TILE_ZOOMS[lvl];
     args.push("-L", JSON.stringify({ file, layer: lvl, minzoom, maxzoom }));
   }
   execFileSync("tippecanoe", args, { stdio: "inherit" });
+  rmSync(join(out, "tiles", "metadata.json"), { force: true });
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
@@ -261,10 +342,10 @@ const stats: Record<string, Record<string, unknown>> = {};
 for (const layer of contract.layers as { id: string; field: string; levels: string[] }[]) {
   stats[layer.id] = {};
   for (const lvl of layer.levels) {
-    const feats = levels[lvl];
-    const vals = feats
-      .filter((f) => f.properties.sparse !== true)
-      .map((f) => f.properties[layer.field])
+    const ps = rows[lvl];
+    const vals = ps
+      .filter((p) => p.sparse !== true)
+      .map((p) => p[layer.field])
       .filter((v): v is number => typeof v === "number")
       .sort((a, b) => a - b);
     if (vals.length === 0) continue;
@@ -281,11 +362,11 @@ for (const layer of contract.layers as { id: string; field: string; levels: stri
       bins,
       counts,
     };
-    if (lvl.startsWith("h")) entry.sparse_count = feats.filter((f) => f.properties.sparse === true).length;
+    if (lvl.startsWith("h")) entry.sparse_count = ps.filter((p) => p.sparse === true).length;
     if (lvl === "gm") {
-      const ranked = feats
-        .filter((f) => typeof f.properties[layer.field] === "number" && (f.properties.pop as number) >= 10_000)
-        .map((f) => ({ id: f.properties.id as string, name: f.properties.name as string, value: f.properties[layer.field] as number }))
+      const ranked = ps
+        .filter((p) => typeof p[layer.field] === "number" && (p.pop as number) >= 10_000)
+        .map((p) => ({ id: p.id as string, name: p.name as string, value: p[layer.field] as number }))
         .sort((a, b) => b.value - a.value);
       entry.top = ranked.slice(0, 3);
       entry.bottom = ranked.slice(-3).reverse();
@@ -293,7 +374,8 @@ for (const layer of contract.layers as { id: string; field: string; levels: stri
     stats[layer.id][lvl] = entry;
   }
 }
-writeFileSync(join(out, "stats.json"), JSON.stringify(stats));
+put("stats.json", JSON.stringify(stats));
+for (const [id, entry] of Object.entries(stats)) put(`stats/${id}.json`, JSON.stringify(entry));
 
 // search.json: every fixture gm/wk/bu (so shared-link validation knows them),
 // plus woonplaatsen, including the alias cases from the search tests.
@@ -305,7 +387,7 @@ function bboxOf(f: Feature): [number, number, number, number] {
 }
 const search: Record<string, unknown>[] = [];
 for (const lvl of ["gm", "wk", "bu"]) {
-  for (const f of levels[lvl]) {
+  for (const f of admin[lvl]) {
     const p = f.properties;
     search.push({ id: p.id, level: lvl, name: p.name, alt: [], bbox: bboxOf(f), gm_name: lvl === "gm" ? null : p.gm_name });
   }
@@ -318,7 +400,7 @@ search.push(
   { id: "WP1386", level: "wp", name: "'s-Hertogenbosch", alt: ["Den Bosch", "Hertogenbosch", "Bois-le-Duc"], bbox: [5.23, 51.65, 5.4, 51.75], gm_name: "'s-Hertogenbosch" },
   { id: "WP2510", level: "wp", name: "Sneek", alt: [], bbox: [5.6, 52.99, 5.7, 53.06], gm_name: "S\u00fadwest-Frysl\u00e2n" },
 );
-writeFileSync(join(out, "search.json"), JSON.stringify(search));
+put("search.json", JSON.stringify(search));
 
 // manifest.json in the export format (titles, licences and years as the pipeline writes them).
 const manifest = [
@@ -340,5 +422,35 @@ const manifest = [
   licence,
   year,
 }));
-writeFileSync(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
-console.log(`fixture written to ${out}: ${Object.entries(levels).map(([k, v]) => `${k}=${v.length}`).join(" ")}`);
+put("manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+
+// index.json, files.txt, then the version dir named by a hash of its contents.
+const index = {
+  version: "",
+  levels: Object.fromEntries(
+    Object.entries(rows).map(([lvl, ps]) => [
+      lvl,
+      {
+        count: ps.length,
+        ids: lvl.startsWith("h") ? `hex/${lvl}.ids.bin` : `admin/${lvl}.ids.json`,
+        sparse: lvl.startsWith("h") ? `hex/${lvl}.sparse.bin` : null,
+        layers: levelLayers[lvl],
+      },
+    ]),
+  ),
+  names: "names.json",
+  stats: "stats/{layer}.json",
+  tiles: { url: "tiles/{z}/{x}/{y}.pbf", minzoom: 4, maxzoom: 13, layers: TILE_ZOOMS },
+};
+const walk = (d: string): string[] =>
+  readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [relative(out, join(d, n))]));
+const listed = [...walk(out), "index.json", "files.txt"].sort();
+put("files.txt", listed.join("\n") + "\n");
+const hash = createHash("sha256");
+for (const f of listed.filter((f) => f !== "index.json")) hash.update(f).update(readFileSync(join(out, f)));
+hash.update(JSON.stringify(index));
+const version = hash.digest("hex").slice(0, 10);
+put("index.json", JSON.stringify({ ...index, version }, null, 2));
+renameSync(out, join(dataRoot, version));
+writeFileSync(join(dataRoot, "current.json"), JSON.stringify({ version, base: `data/${version}/` }));
+console.log(`fixture written to ${join(dataRoot, version)}: ${Object.entries(rows).map(([k, v]) => `${k}=${v.length}`).join(" ")}`);
