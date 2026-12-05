@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { citation, copyText, shareUrl, shareView, sourceName } from "./share";
+import { citation, copyText, nativeShare, shareUrl, shareView, sourceName } from "./share";
 
 const URL_EN = "https://nederhex.netlify.app/#en/hh_size/hexes/-/-/8.97/52.2351/4.9192";
 const DAY = new Date(2026, 11, 2, 12);
@@ -94,5 +94,16 @@ describe("copyText", () => {
     expect(await copyText({ writeText: () => Promise.resolve() } as unknown as Clipboard, "x")).toBe("copied");
     expect(await copyText({ writeText: () => Promise.reject(new Error("no")) } as unknown as Clipboard, "x")).toBe("fallback");
     expect(await copyText(undefined, "x")).toBe("fallback");
+  });
+});
+
+describe("nativeShare", () => {
+  it("offers the share sheet only on a coarse pointer", () => {
+    const share = vi.fn(() => Promise.resolve());
+    const nav = { share } as unknown as Navigator;
+    expect(nativeShare(nav, false)).toBeUndefined();
+    expect(typeof nativeShare(nav, true)).toBe("function");
+    expect(nativeShare({} as Navigator, true)).toBeUndefined();
+    expect(nativeShare(undefined, true)).toBeUndefined();
   });
 });

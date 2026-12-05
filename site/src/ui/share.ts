@@ -71,6 +71,15 @@ export async function copyText(clipboard: Clipboard | undefined, text: string): 
 }
 
 /**
+ * The system share sheet, offered only on touch-first devices. Desktop
+ * browsers that also have `navigator.share` (Safari on macOS, Edge and Chrome
+ * on Windows) copy the link instead, which is what a desktop visitor expects.
+ */
+export function nativeShare(nav: Navigator | undefined, coarsePointer: boolean): Navigator["share"] | undefined {
+  return coarsePointer ? nav?.share?.bind(nav) : undefined;
+}
+
+/**
  * Share sheet first, clipboard second, a visible field last. A cancelled
  * share sheet counts as shared (the user chose not to), so it does not copy.
  * Pass `navigator.share` bound to `navigator`.
@@ -209,11 +218,12 @@ export function mountShare(
     const url = shareUrl(c.href);
     const msg = c.place ? t("share.text_place", { layer: c.layerLabel, place: c.place }) : c.layerLabel;
     const nav = typeof navigator !== "undefined" ? navigator : undefined;
+    const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
     // called straight from the click: the share sheet needs the user's gesture
     run(
       url,
       "share.fallback_link",
-      () => shareView({ share: nav?.share?.bind(nav), clipboard: nav?.clipboard }, { title: t("app.title"), text: msg, url }),
+      () => shareView({ share: nativeShare(nav, coarse), clipboard: nav?.clipboard }, { title: t("app.title"), text: msg, url }),
       "share.copied",
     );
   }
