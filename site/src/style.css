@@ -185,13 +185,19 @@ button, select { font: inherit; color: inherit; }
 .share-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 
 /* First-visit hint -------------------------------------------------------- */
+/* over the map, out of the panel's flow: it never moves the card. Desktop: at the
+   map's left edge, level with the search field (main.ts sets --hint-y), pointing at it */
 .hint {
+  position: absolute;
+  left: 16px;
+  top: var(--hint-y, 84px);
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 2px;
   width: fit-content;
-  max-width: 100%;
-  margin-top: 10px;
+  max-width: calc(100% - 32px);
+  margin: 0;
   padding: 4px 4px 4px 12px;
   font-size: 13.5px;
   line-height: 1.35;
@@ -199,8 +205,22 @@ button, select { font: inherit; color: inherit; }
   background: var(--note);
   border: 1px solid #cfdde2;
   border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(27, 36, 48, 0.08), 0 6px 18px -8px rgba(27, 36, 48, 0.25);
   transition: opacity 0.25s;
 }
+.hint::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  background: var(--note);
+  border-left: 1px solid #cfdde2;
+  border-bottom: 1px solid #cfdde2;
+  transform: translateY(-50%) rotate(45deg);
+}
+.hint.is-entering,
 .hint.is-leaving { opacity: 0; }
 .hint-close {
   display: grid;
@@ -773,13 +793,14 @@ button, select { font: inherit; color: inherit; }
   .panel[data-sheet="expanded"] .share-menu { top: calc(100% + 6px); bottom: auto; }
   .share-toast { top: calc(64px + env(safe-area-inset-top)); left: 50%; }
   .hint {
-    position: absolute;
+    top: auto;
+    left: auto;
     right: 10px;
     bottom: calc(var(--peek) + 52px);
+    transform: none;
     max-width: calc(100% - 20px);
-    margin: 0;
-    box-shadow: 0 1px 2px rgba(27, 36, 48, 0.08), 0 6px 18px -8px rgba(27, 36, 48, 0.25);
   }
+  .hint::before { display: none; }
   .hint-close { width: 44px; height: 44px; margin: -6px -4px -6px 0; }
   .search-open {
     display: grid;

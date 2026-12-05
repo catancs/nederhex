@@ -307,6 +307,31 @@ async function boot(root: HTMLElement) {
     placeName = p ? str("name") || str("gm_name") || null : null;
   });
   function mountAfterReady() {
+    // a visitor who already clicked, moved the map, searched or switched layer before the hint
+    // chunk arrived has found the way in: no hint then (a /sel/ link alone still gets it)
+    let interacted = false;
+    const touched = () => void (interacted = true);
+    const onEarlyMove = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) touched();
+    };
+    const onEarlyFocus = (e: FocusEvent) => {
+      if ((e.target as Element | null)?.classList?.contains("search-input")) touched();
+    };
+    const early = map.map;
+    early.on("click", touched);
+    early.on("movestart", onEarlyMove);
+    early.on("zoomstart", onEarlyMove);
+    document.addEventListener("focusin", onEarlyFocus);
+    const earlyUnsub = store.subscribe((v, prev) => {
+      if (v.layer !== prev.layer || v.mode !== prev.mode) touched();
+    });
+    const stopEarly = () => {
+      early.off("click", touched);
+      early.off("movestart", onEarlyMove);
+      early.off("zoomstart", onEarlyMove);
+      document.removeEventListener("focusin", onEarlyFocus);
+      earlyUnsub();
+    };
     // loaded only now, so neither adds to the first screen
     void import("./ui/share")
       .then(({ mountShare }) =>
@@ -330,9 +355,18 @@ async function boot(root: HTMLElement) {
       .catch(() => undefined);
     void import("./ui/hint")
       .then(({ mountHint, localStore }) => {
-        const narrow = window.matchMedia("(max-width: 760px)").matches;
-        // phones: over the map just above the sheet, near the search button; desktop: under the search field
-        const hint = mountHint(narrow ? shell.overlay : shell.slots.search, localStore(), (dismiss) => {
+        stopEarly();
+        if (interacted) return;
+        // over the map, out of the panel's flow, so it never moves an open card.
+        // Phones: just above the sheet, near the search button (CSS).
+        // Desktop: at the map's left edge, level with the search field.
+        const place = (el: HTMLElement) => {
+          if (window.matchMedia("(max-width: 760px)").matches) return;
+          const field = shell.slots.search.getBoundingClientRect();
+          const stage = shell.overlay.getBoundingClientRect();
+          if (field.height > 0) el.style.setProperty("--hint-y", `${Math.round(field.top + field.height / 2 - stage.top)}px`);
+        };
+        const hint = mountHint(shell.overlay, localStore(), (dismiss) => {
           const m = map.map;
           // any move the user starts (drag, pinch, wheel, keys); programmatic moves have no originalEvent
           const onMove = (e: { originalEvent?: unknown }) => {
@@ -348,21 +382,24 @@ async function boot(root: HTMLElement) {
             if ((e.target as Element | null)?.classList?.contains("search-input")) dismiss();
           };
           document.addEventListener("focusin", onFocus);
+          // opening the share menu also means the visitor found their way
+          brand.shareSlot.addEventListener("click", dismiss);
           return () => {
+            brand.shareSlot.removeEventListener("click", dismiss);
             m.off("click", dismiss);
             m.off("zoomstart", dismiss);
             m.off("movestart", onMove);
             unsub();
             document.removeEventListener("focusin", onFocus);
           };
-        });
+        }, place);
         if (hint) {
           // follows NL/EN while it is up; the listener drops itself once the hint is gone
           const onLang = () => void (hint.relabel() || langListeners.delete(onLang));
           langListeners.add(onLang);
         }
       })
-      .catch(() => undefined);
+      .catch(stopEarly);
   }
   dataListeners.add(() => {
     render(store.get());

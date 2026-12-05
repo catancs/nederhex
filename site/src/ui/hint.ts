@@ -10,6 +10,8 @@ import { h } from "./dom";
 export const HINT_KEY = "nx-hint-seen";
 /** How long the hint stays when nothing happens. */
 export const HINT_MS = 8000;
+/** Delay between inserting the empty live region and filling it, so the text is announced. */
+const HINT_ANNOUNCE_MS = 100;
 
 export function shouldShowHint(storage: Storage | null): boolean {
   if (!storage) return false;
@@ -41,11 +43,13 @@ export function localStore(): Storage | null {
  * Mount the chip in `parent` and call `dismissOn(remove)` so the caller can
  * remove it on its own events (search focus, map click, zoom, layer change).
  * The close button and an 8 s timer also remove it. Removing marks it seen.
+ * `place(el)` runs right after insertion, for a caller that positions the chip.
  */
 export function mountHint(
   parent: HTMLElement,
   storage: Storage | null,
   dismissOn: (dismiss: () => void) => () => void,
+  place?: (el: HTMLElement) => void,
 ): { relabel(): boolean } | null {
   if (!shouldShowHint(storage)) return null;
   const close = h(
@@ -53,18 +57,27 @@ export function mountHint(
     { type: "button", class: "hint-close" },
     h("span", { "aria-hidden": "true" }, "×"),
   );
-  const text = h("span", { class: "hint-text" });
-  const el = h("div", { class: "hint", role: "note" }, text, close);
+  // a live region: inserted empty, filled a moment later, so screen readers announce the tip
+  const text = h("span", { class: "hint-text", role: "status" });
+  const el = h("div", { class: "hint is-entering" }, text, close);
   /** Set the text in the current language; false once the hint is gone. */
   function relabel(): boolean {
     if (done) return false;
-    text.textContent = t("hint.text");
+    if (filled) text.textContent = t("hint.text");
     close.setAttribute("aria-label", t("hint.close"));
     return true;
   }
   let done = false;
+  let filled = false;
   relabel();
   parent.append(el);
+  place?.(el);
+  setTimeout(() => {
+    if (done) return;
+    filled = true;
+    relabel();
+    el.classList.remove("is-entering");
+  }, HINT_ANNOUNCE_MS);
   let unlisten: () => void = () => undefined;
   const timer = setTimeout(() => dismiss(), HINT_MS);
   function dismiss() {
