@@ -1,5 +1,6 @@
-import type { Index, Names, Store } from "./data/store";
-import { HEX_LEVELS, type LayersFile, type LevelId } from "./types";
+import { stateFor, type Index, type Names, type Store } from "./data/store";
+import type { RankGroup, RankInput } from "./rank";
+import { HEX_LEVELS, type Lang, type Layer, type LayersFile, type LevelId } from "./types";
 
 /**
  * A place's figures for the card, the tooltip and the legend tick, read from
@@ -86,4 +87,42 @@ export async function loadPlace(store: Store, contract: LayersFile, level: strin
     isHex ? store.sparse(level) : Promise.resolve(null),
   ]);
   return placeProps(store, contract, names as Names, level, i, id);
+}
+
+/**
+ * What the card's rank lines need, from what is in memory now (never
+ * fetches): the active layer's whole value file at the level, the map's
+ * exclusion (`stateFor`: only places with a value are counted; a sparse hex
+ * or a hatched place has none, a sparse hex with a value counts, as on the
+ * map) and, from names.json, the province (gm) or municipality (wk, bu) to
+ * rank within. `values` is undefined while the file is not fully loaded.
+ * Null when the place is not in the loaded ids.
+ */
+export function rankInputFor(store: Store, names: Names | null, layer: Layer, level: string, id: string, lang: Lang): RankInput | null {
+  const index = store.indexOf(level, id);
+  if (index < 0) return null;
+  const values = store.valuesLoaded(level, layer.id);
+  const excluded = (i: number) => !values || stateFor(values[i], false).k !== 0;
+  return { values, index, excluded, group: names ? groupFor(names, level, index, lang) : null };
+}
+
+/** Province of a municipality (names.json gm row slot 4), municipality of a district or neighbourhood (slot 1). */
+function groupFor(names: Names, level: string, index: number, lang: Lang): RankGroup | null {
+  const rows = names[level];
+  const row = rows?.[index];
+  if (!row) return null;
+  if (level === "gm") {
+    const p = row[4];
+    const prov = typeof p === "number" ? names.prov?.[p] : undefined;
+    const name = prov?.[lang === "en" ? 2 : 1] ?? prov?.[1];
+    if (typeof name !== "string") return null;
+    return { kind: "prov", name, within: (i) => rows[i]?.[4] === p };
+  }
+  if (level === "wk" || level === "bu") {
+    const g = row[1];
+    const name = typeof g === "number" ? names.gm?.[g]?.[0] : undefined;
+    if (typeof name !== "string") return null;
+    return { kind: "gm", name, within: (i) => rows[i]?.[1] === g };
+  }
+  return null;
 }

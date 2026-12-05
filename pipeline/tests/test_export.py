@@ -288,7 +288,9 @@ def test_values_sparse_and_names_tiny(tmp_path):
     bu_ids = json.loads((out / "admin/bu.ids.json").read_text())
     assert gm_ids == ["GM0344", "GM0307"] and bu_ids == list(levels["bu"]["id"])
     names = json.loads((out / index["names"]).read_text())
-    assert names["gm"] == [["Utrecht", None, None, None], ["Amersfoort", None, None, None]]
+    # no province table passed: gm rows carry a null prov_index, prov is empty
+    assert names["gm"] == [["Utrecht", None, None, None, None], ["Amersfoort", None, None, None, None]]
+    assert names["prov"] == []
     assert names["wk"][1] == ["Centrum", 1, None, None]
     assert names["bu"][2] == [None, 1, 1, None]
     assert names["bu"][0] == ["Domplein", 0, 0, None]
@@ -440,3 +442,67 @@ def test_live_building_dir_of_another_export_kept(tmp_path):
     live.mkdir()
     _build(tmp_path, _tiny_levels())
     assert live.exists()
+
+
+# ---------------------------------------------------------------- provinces
+
+def test_province_feed_parse():
+    from nederhex import admin
+
+    props = [
+        {"ID": 42, "ParentID": None, "Type": "TopicGroup", "Key": "", "Title": "Provincies"},
+        {"ID": 43, "ParentID": 42, "Type": "Topic", "Key": "Code_28", "Title": "Code"},
+        {"ID": 44, "ParentID": 42, "Type": "Topic", "Key": "Naam_29", "Title": "Naam"},
+        {"ID": 45, "ParentID": None, "Type": "TopicGroup", "Key": "", "Title": "Landsdelen"},
+        {"ID": 46, "ParentID": 45, "Type": "Topic", "Key": "Code_26", "Title": "Code"},
+    ]
+    assert admin.province_columns(props) == ("Code_28", "Naam_29")
+    pages = [{"value": [
+        {"RegioS": "GM0344    ", "Code_28": "PV26      ", "Naam_29": "Utrecht        "},
+        {"RegioS": "GM0080    ", "Code_28": "PV21      ", "Naam_29": "Fryslân        "},
+    ]}]
+    assert admin.provinces_from_feed(pages, "Code_28", "Naam_29") == {
+        "GM0344": ("PV26", "Utrecht"), "GM0080": ("PV21", "Fryslân")}
+
+
+def test_names_tiny_province():
+    levels = _tiny_levels()
+    names = export.build_names(levels, {"GM0344": ("PV26", "Utrecht"), "GM0080": ("PV21", "Fryslân")})
+    assert names["prov"] == [["PV21", "Fryslân", "Friesland"], ["PV26", "Utrecht", "Utrecht"]]
+    assert names["gm"] == [["Utrecht", None, None, None, 1], ["Amersfoort", None, None, None, None]]
+    assert names["wk"][1] == ["Centrum", 1, None, None]
+    assert names["h81"][0] == [0, 0, 1]
+
+
+GEBIEDEN_RAW = config.RAW / "cbs_86059NED_p0.json"
+GM_FILE = config.BUILD / "level_gm.parquet"
+real_provinces = pytest.mark.skipif(not (GEBIEDEN_RAW.exists() and GM_FILE.exists()),
+                                    reason="Gebieden in Nederland 2025 or gm level not available")
+
+
+def _real_names() -> dict:
+    from nederhex import admin
+
+    return export.build_names({"gm": export.load_level("gm")}, admin.province_map())
+
+
+@real_provinces
+def test_names_gm_has_province():
+    names = _real_names()
+    assert len(names["gm"]) == 342
+    assert all(len(r) == 5 and isinstance(r[4], int) for r in names["gm"])
+
+
+@real_provinces
+def test_names_prov_table():
+    names = _real_names()
+    prov = names["prov"]
+    assert len(prov) == 12
+    assert ["PV26", "Utrecht", "Utrecht"] in prov
+    assert ["PV21", "Fryslân", "Friesland"] in prov
+    by_name = {r[0]: prov[r[4]][1] for r in names["gm"]}
+    assert by_name["Utrecht"] == "Utrecht"
+    assert by_name["Zeist"] == "Utrecht"
+    assert by_name["Groningen"] == "Groningen"
+    assert by_name["Amsterdam"] == "Noord-Holland"
+    assert by_name["Maastricht"] == "Limburg"

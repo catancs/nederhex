@@ -121,7 +121,10 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
     // every pan (the card is a live region and holds focus on its close button)
     const showCard = !!sel && view.selected?.id === sel.id;
     const hasStats = !!stats[layer.id];
-    const ck = showCard ? `${sel!.level}|${sel!.id}|${selVersion}|${layer.id}|${lang}|${byId.size}|${hasStats}` : `empty|${lang}`;
+    // the rank shows once the active layer's whole value file at the place's level is in (and names, for the second line)
+    const rank = showCard && sel ? app.rankInput(sel.level, sel.id, layer) : null;
+    const rk = rank ? `${!!rank.values}|${rank.group?.name ?? ""}` : "-";
+    const ck = showCard ? `${sel!.level}|${sel!.id}|${selVersion}|${layer.id}|${lang}|${byId.size}|${hasStats}|${rk}` : `empty|${lang}`;
     if (ck !== cardKey) {
       cardKey = ck;
       if (showCard && sel) card.render(
@@ -137,6 +140,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
           unavailable: sel.unavailable,
           failed: sel.failed,
           tol: app.tol(sel.level, layer.id),
+          rank,
         }),
       );
       else card.renderEmpty();
@@ -182,6 +186,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
     refresh();
   });
   app.onData(() => refresh());
+  app.onRankData(() => refresh());
   store.subscribe(() => refresh());
   app.onLang(() => {
     search.relabel();

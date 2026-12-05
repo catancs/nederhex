@@ -1,5 +1,6 @@
 import type { MapController } from "./map";
 import type { Props } from "./place";
+import type { RankInput } from "./rank";
 import type { Store } from "./state";
 import type { Slots } from "./ui/shell";
 import type { Layer, LayersFile, LevelId, Stats } from "./types";
@@ -36,6 +37,14 @@ export interface App {
   onLang(fn: () => void): () => void;
   /** Re-run when more data (statistics) arrives. */
   onData(fn: () => void): () => void;
+  /**
+   * What the card's rank lines need for a place, from memory only (no
+   * fetch); `values` undefined while the layer's file at that level is not
+   * fully loaded. See `onRankData`.
+   */
+  rankInput(level: LevelId, id: string, layer: Layer): RankInput | null;
+  /** Re-run when the active layer's value file arrives at the selected place's level (the rank can show). */
+  onRankData(fn: () => void): () => void;
   /** Phone sheet control (no-ops on desktop). */
   sheet: { expand(): void; collapse(): void };
 }

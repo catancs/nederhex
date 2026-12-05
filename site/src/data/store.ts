@@ -41,7 +41,9 @@ export interface Index {
 }
 /**
  * names.json, kept loose: the exporter may choose a more compact shape (documented in index.json).
- * Admin rows [name, gm_index, wk_index, bu_index] with the own-level slot null; hex rows [gm_index, wk_index, bu_index].
+ * Admin rows [name, gm_index, wk_index, bu_index] with the own-level slot null; gm rows add a fifth
+ * element, prov_index into `prov` (null if unmapped); hex rows [gm_index, wk_index, bu_index];
+ * `prov` rows [code, name_nl, name_en], e.g. ["PV26", "Utrecht", "Utrecht"].
  */
 export type Names = Record<string, (string | number | null)[][]>;
 /** Hex levels: Int16 (q, r) pairs; admin levels: CBS codes. Index = position. */
@@ -162,6 +164,8 @@ export interface Store {
   onValues(fn: (level: string, layer: string) => void): () => void;
   /** Index of a feature id in its level (needs `ids(level)` loaded), or -1. */
   indexOf(level: string, id: string): number;
+  /** A layer's whole decoded value file at a level (NaN = no value) once fully loaded, else undefined (no fetch). */
+  valuesLoaded(level: string, layer: string): Float64Array | undefined;
   /** Loaded value: number, null for no value, undefined when the file is not loaded. */
   valueAt(level: string, layer: string, index: number): number | null | undefined;
   /** Sparse flag of a hex (bitset loaded), false for levels without one, undefined until loaded. */
@@ -558,6 +562,7 @@ export function createStore(baseUrl: string, opts: StoreOptions = {}): Store {
       background.clear();
     },
     indexOf,
+    valuesLoaded: (level, layer) => loadedValues.get(`${level}:${layer}`),
     valueAt,
     stateAt,
     geometryMode: () => mode,

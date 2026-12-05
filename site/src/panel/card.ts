@@ -1,6 +1,9 @@
 import { formatValue } from "../format";
-import { label, t } from "../i18n";
+import { formatNumber, label, t } from "../i18n";
 import { classLabelFor, colourFor, scaleFor, sparseApplies, SPARSE_COLOUR, yearFor } from "../layers";
+import { ordinal, rankDirectionFor, rankOf, type Rank, type RankInput } from "../rank";
+
+export type { RankGroup, RankInput } from "../rank";
 import type { Props } from "../place";
 import type { Lang, Layer, LayersFile, LevelId, Stats } from "../types";
 import { HEX_LEVELS } from "../types";
@@ -56,6 +59,8 @@ export interface CardInput {
   failed?: boolean;
   /** Class tolerance (half the value file's step), see layers.classIndex. */
   tol?: number;
+  /** What the rank lines need; absent (or without `values`) shows no rank. */
+  rank?: RankInput | null;
 }
 
 export interface CardModel {
@@ -73,6 +78,8 @@ export interface CardModel {
   meta: string;
   nodata: NoData | null;
   standing: string | null;
+  /** "3rd of 342 municipalities", then the province or municipality line; empty while values load. */
+  rankLines: string[];
   related: { label: string; value: string }[];
 }
 
@@ -108,6 +115,7 @@ export function cardModel(inp: CardInput): CardModel {
     meta,
     nodata: null,
     standing: null,
+    rankLines: [],
     related: [],
   };
   if (!props) return base;
@@ -141,6 +149,7 @@ export function cardModel(inp: CardInput): CardModel {
           ? t("card.standing_high", { pct: Math.min(99, pct), peers }, lang)
           : t("card.standing_low", { pct: Math.min(99, 100 - pct), peers }, lang);
     }
+    if (inp.rank) base.rankLines = rankLines(layer.id, level, inp.rank, lang);
   }
 
   for (const id of RELATED) {
@@ -154,6 +163,41 @@ export function cardModel(inp: CardInput): CardModel {
     }
   }
   return base;
+}
+
+/** One rank line with its notes: "(joint, lowest first)". */
+function rankLine(key: string, r: Rank, params: Record<string, string>, notes: string[], lang: Lang): string {
+  const all = r.joint ? [t("rank.joint", {}, lang), ...notes] : notes;
+  const line = t(key, { ord: ordinal(r.rank, lang), of: formatNumber(r.of, 0, lang), ...params }, lang);
+  return all.length ? `${line} (${all.join(", ")})` : line;
+}
+
+/**
+ * The card's rank lines: nationally among the level's places, then (gm)
+ * within the province or (wk, bu) within the municipality. Hexes get the
+ * national line only. A group of one place gets no line.
+ */
+export function rankLines(layerId: string, level: LevelId, inp: RankInput, lang: Lang): string[] {
+  const { values } = inp;
+  if (!values) return [];
+  const low = rankDirectionFor(layerId) === "low";
+  const out: string[] = [];
+  const nat = rankOf(values, inp.excluded, inp.index, low);
+  if (!nat || nat.of < 2) return out;
+  const peers = t(`peers.${level}`, {}, lang);
+  out.push(rankLine("rank.national", nat, { peers }, low ? [t("rank.low", {}, lang)] : [], lang));
+  const g = inp.group;
+  if (g && !HEX_LEVELS.includes(level)) {
+    const r = rankOf(values, inp.excluded, inp.index, low, g.within);
+    if (r && r.of > 1) {
+      out.push(
+        g.kind === "prov"
+          ? rankLine("rank.prov", r, { prov: g.name }, [], lang)
+          : rankLine("rank.gm", r, { peers, gm: g.name }, [], lang),
+      );
+    }
+  }
+  return out;
 }
 
 /* Component -------------------------------------------------------------- */
@@ -206,6 +250,9 @@ export function createCard(onClear: () => void) {
           m.classLabel ? h("span", { class: "card-class" }, m.classLabel) : null,
         ),
       );
+      if (m.rankLines.length) {
+        parts.push(h("div", { class: "card-rank" }, ...m.rankLines.map((l) => h("p", {}, l))));
+      }
       if (m.standing) parts.push(h("p", { class: "card-standing" }, m.standing));
       parts.push(h("p", { class: "card-meta" }, m.meta));
     } else if (m.nodata) {

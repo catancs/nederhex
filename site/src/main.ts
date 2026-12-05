@@ -7,10 +7,11 @@ import { label, setLang, t } from "./i18n";
 import { createMap, NL_FIT, type Props } from "./map";
 import { mountPanel } from "./panel";
 import { isAboutHash } from "./panel/about";
-import { loadPlace, placeLayers, placeProps } from "./place";
+import { loadPlace, placeLayers, placeProps, rankInputFor } from "./place";
 import { loadWithRetry } from "./placeLoad";
 import type { Names } from "./data/store";
 import { loadSearch } from "./searchData";
+import { yearFor } from "./layers";
 import { effectiveMode, initStore, selectionFits, type View } from "./state";
 import { ADMIN_LEVELS, type LayersFile, type LevelId, type Stats } from "./types";
 import { createAttribution } from "./ui/attribution";
@@ -96,6 +97,7 @@ async function boot(root: HTMLElement) {
   const shell = createShell(root);
   const selectListeners = new Set<(s: Selection) => void>();
   const langListeners = new Set<() => void>();
+  const rankListeners = new Set<() => void>();
   /** Figures of the selected place (from a click, or loaded from the value files). */
   let lastProps: { level: string; id: string; layer: string; props: Props } | null = null;
 
@@ -280,9 +282,125 @@ async function boot(root: HTMLElement) {
       dataListeners.add(fn);
       return () => dataListeners.delete(fn);
     },
+    onRankData(fn) {
+      rankListeners.add(fn);
+      return () => rankListeners.delete(fn);
+    },
+    rankInput: (level, id, layer) => rankInputFor(data, names, layer, level, id, store.get().lang),
     sheet,
   };
+  // the selected place's rank waits for the active layer's whole value file at its level;
+  // only the panel listens (onData would also restyle the map)
+  data.onValues((level, layerId) => {
+    const v = store.get();
+    if (v.selected?.level === level && v.layer === layerId) for (const fn of rankListeners) fn();
+  });
   mountPanel(app, () => loadSearch(searchUrl));
+
+  /* After the first frame: share button and first-visit hint -------------- */
+
+  /** Name of the selected place for the share text (an area's own name, or the municipality a hex lies in). */
+  let placeName: string | null = null;
+  selectListeners.add((s) => {
+    const p = s?.props;
+    const str = (k: string) => (p && typeof p[k] === "string" && p[k] ? String(p[k]) : "");
+    placeName = p ? str("name") || str("gm_name") || null : null;
+  });
+  function mountAfterReady() {
+    // a visitor who already clicked, moved the map, searched or switched layer before the hint
+    // chunk arrived has found the way in: no hint then (a /sel/ link alone still gets it)
+    let interacted = false;
+    const touched = () => void (interacted = true);
+    const onEarlyMove = (e: { originalEvent?: unknown }) => {
+      if (e.originalEvent) touched();
+    };
+    const onEarlyFocus = (e: FocusEvent) => {
+      if ((e.target as Element | null)?.classList?.contains("search-input")) touched();
+    };
+    const early = map.map;
+    early.on("click", touched);
+    early.on("movestart", onEarlyMove);
+    early.on("zoomstart", onEarlyMove);
+    document.addEventListener("focusin", onEarlyFocus);
+    const earlyUnsub = store.subscribe((v, prev) => {
+      if (v.layer !== prev.layer || v.mode !== prev.mode) touched();
+    });
+    const stopEarly = () => {
+      early.off("click", touched);
+      early.off("movestart", onEarlyMove);
+      early.off("zoomstart", onEarlyMove);
+      document.removeEventListener("focusin", onEarlyFocus);
+      earlyUnsub();
+    };
+    // loaded only now, so neither adds to the first screen
+    void import("./ui/share")
+      .then(({ mountShare }) =>
+        mountShare(brand.shareSlot, {
+          context() {
+            const view = store.get();
+            const layer = layerOf(view);
+            const a = contract.attribution[layer.source];
+            return {
+              lang: view.lang,
+              layerLabel: label(layer.labels),
+              year: yearFor(layer, map.visibleLevel()),
+              sourceLabel: a ? label(a) : layer.source,
+              place: view.selected ? placeName : null,
+              href: location.origin + location.pathname + location.search + formatHash(view),
+            };
+          },
+          onLang: (fn) => langListeners.add(fn),
+        }),
+      )
+      .catch(() => undefined);
+    void import("./ui/hint")
+      .then(({ mountHint, localStore }) => {
+        stopEarly();
+        if (interacted) return;
+        // over the map, out of the panel's flow, so it never moves an open card.
+        // Phones: just above the sheet, near the search button (CSS).
+        // Desktop: at the map's left edge, level with the search field.
+        const place = (el: HTMLElement) => {
+          if (window.matchMedia("(max-width: 760px)").matches) return;
+          const field = shell.slots.search.getBoundingClientRect();
+          const stage = shell.overlay.getBoundingClientRect();
+          if (field.height > 0) el.style.setProperty("--hint-y", `${Math.round(field.top + field.height / 2 - stage.top)}px`);
+        };
+        const hint = mountHint(shell.overlay, localStore(), (dismiss) => {
+          const m = map.map;
+          // any move the user starts (drag, pinch, wheel, keys); programmatic moves have no originalEvent
+          const onMove = (e: { originalEvent?: unknown }) => {
+            if (e.originalEvent) dismiss();
+          };
+          m.on("click", dismiss);
+          m.on("zoomstart", dismiss);
+          m.on("movestart", onMove);
+          const unsub = store.subscribe((v, prev) => {
+            if (v.layer !== prev.layer || v.mode !== prev.mode) dismiss();
+          });
+          const onFocus = (e: FocusEvent) => {
+            if ((e.target as Element | null)?.classList?.contains("search-input")) dismiss();
+          };
+          document.addEventListener("focusin", onFocus);
+          // opening the share menu also means the visitor found their way
+          brand.shareSlot.addEventListener("click", dismiss);
+          return () => {
+            brand.shareSlot.removeEventListener("click", dismiss);
+            m.off("click", dismiss);
+            m.off("zoomstart", dismiss);
+            m.off("movestart", onMove);
+            unsub();
+            document.removeEventListener("focusin", onFocus);
+          };
+        }, place);
+        if (hint) {
+          // follows NL/EN while it is up; the listener drops itself once the hint is gone
+          const onLang = () => void (hint.relabel() || langListeners.delete(onLang));
+          langListeners.add(onLang);
+        }
+      })
+      .catch(stopEarly);
+  }
   dataListeners.add(() => {
     render(store.get());
     map.restyle(); // a layer painted before its statistics arrived gets its real scale
@@ -294,6 +412,7 @@ async function boot(root: HTMLElement) {
 
   await map.firstPaint;
   resolveReady();
+  mountAfterReady();
   // every layer's statistics in one file, at idle: later layer switches need no stats request
   const idle = (cb: () => void) =>
     "requestIdleCallback" in window ? requestIdleCallback(cb, { timeout: 3000 }) : setTimeout(cb, 200);

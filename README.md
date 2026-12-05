@@ -54,6 +54,7 @@ Source tables and files:
 - CBS Tijdreeks wijken en buurten, inkomen en vermogen (2023, final)
 - CBS Vierkantstatistieken: 100 m 2025 v1, 500 m 2025 v1, 100 m 2024 v2, 500 m 2023 (final)
 - CBS Gebiedsindelingen 2025 (PDOK)
+- CBS Gebieden in Nederland 2025 (`86059NED`), for the province of each gemeente
 - CBS Bestand Bodemgebruik 2022 (NBBG2022)
 - AHN4 DTM 5 m (Actueel Hoogtebestand Nederland)
 - Leefbaarometer 2024 open data (Ministerie van BZK)

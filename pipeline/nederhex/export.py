@@ -24,8 +24,12 @@ Inside the hash dir (all paths in index.json are relative to it):
   (counts at coarse levels), the file is Uint32 LE instead (null 4294967295)
   and its layer entry carries `"type": "u32"`; absent means u16.
 - `names.json`: `{admin level: [[name, gm_index, wk_index, bu_index], ...],
-  hex level: [[gm_index, wk_index, bu_index], ...]}`; indices point into the
-  admin id arrays, null where unknown or where the slot is the feature itself.
+  hex level: [[gm_index, wk_index, bu_index], ...], prov: [[code, name_nl,
+  name_en], ...]}`; indices point into the admin id arrays, null where
+  unknown or where the slot is the feature itself. gm rows carry a fifth
+  element, prov_index into `prov` (null if the gemeente has no province in
+  CBS Gebieden in Nederland 2025). `prov` is sorted by code (PV20..PV31);
+  name_en equals name_nl except Friesland for Fryslân.
 - `tiles/{z}/{x}/{y}.pbf`: uncompressed MVT with admin geometry only
   (source-layers gm z4-9, wk z9-12, bu z11-13; properties `id` and `i` =
   index), shared borders simplified identically on both sides; gm at z4-7 is
@@ -56,6 +60,7 @@ import pandas as pd
 import requests
 from shapely.geometry import shape
 
+from . import admin as admin_src
 from . import config, download, hexgrid, packing
 from . import manifest as srcman
 
@@ -108,6 +113,7 @@ SOURCES = {
     "cbs_85618NED": ("CBS Kerncijfers wijken en buurten 2023 (85618NED)", "CC BY 4.0", "2023"),
     "cbs_86270NED": ("CBS Nabijheid voorzieningen 2025 (86270NED)", "CC BY 4.0", "2025"),
     "cbs_86134NED": ("CBS Nabijheid voorzieningen 2024 (86134NED)", "CC BY 4.0", "2024"),
+    "cbs_86059NED": ("CBS Gebieden in Nederland 2025 (86059NED)", "CC BY 4.0", "2025"),
     "cbs_tijdreeks_inkomen": ("CBS Tijdreeks wijken en buurten, inkomen en vermogen", "CC BY 4.0", "2023"),
     "cbs_vk100_2025_v1": ("CBS Vierkantstatistieken 100 m 2025 (v1)", "CC BY 4.0", "2025"),
     "cbs_vk500_2025_v1": ("CBS Vierkantstatistieken 500 m 2025 (v1)", "CC BY 4.0", "2025"),
@@ -489,8 +495,18 @@ def _name(x) -> str | None:
     return x if isinstance(x, str) and x else None
 
 
-def build_names(levels: dict[str, pd.DataFrame]) -> dict:
-    """Names and parent indices per level (shape in the module docstring)."""
+# English province names where they differ from the Dutch ones.
+PROV_EN = {"Fryslân": "Friesland"}
+
+
+def build_names(levels: dict[str, pd.DataFrame],
+                provinces: dict[str, tuple[str, str]] | None = None) -> dict:
+    """Names and parent indices per level, plus the province table
+    (shape in the module docstring). `provinces` maps gemeente code to
+    (province code, Dutch name)."""
+    provinces = provinces or {}
+    prov_rows = sorted({v for v in provinces.values()})
+    prov_index = {code: k for k, (code, _) in enumerate(prov_rows)}
     index = {L: {i: k for k, i in enumerate(levels[L]["id"])} for L in config.LEVELS_ADMIN if L in levels}
     out = {}
     for level in config.LEVELS:
@@ -507,7 +523,10 @@ def build_names(levels: dict[str, pd.DataFrame]) -> dict:
         rows = [list(t) for t in zip(*cols)]
         if level in config.LEVELS_ADMIN:
             rows = [[_name(n)] + r for n, r in zip(df["name"], rows)]
+        if level == "gm":
+            rows = [r + [prov_index.get(provinces.get(g, (None,))[0])] for r, g in zip(rows, df["id"])]
         out[level] = rows
+    out["prov"] = [[code, name, PROV_EN.get(name, name)] for code, name in prov_rows]
     return out
 
 
@@ -621,7 +640,8 @@ def remove_stale_builds(site: Path) -> list[Path]:
 
 
 def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[dict],
-                    files: dict[str, object], tiles: bool = True) -> Path:
+                    files: dict[str, object], tiles: bool = True,
+                    provinces: dict[str, tuple[str, str]] | None = None) -> Path:
     """Write the hash dir and current.json under `site`; `files` maps extra
     file names to a JSON-able object or a Path to copy. Returns the hash dir."""
     site = Path(site)
@@ -633,7 +653,7 @@ def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[di
     tmp.mkdir()
     try:
         entries = {L: write_level(tmp, L, levels[L], layers) for L in config.LEVELS if L in levels}
-        _write_json(tmp / "names.json", build_names(levels))
+        _write_json(tmp / "names.json", build_names(levels, provinces))
         for name, obj in files.items():
             if isinstance(obj, Path):
                 shutil.copyfile(obj, tmp / name)
@@ -654,7 +674,8 @@ def write_versioned(site: Path, levels: dict[str, pd.DataFrame], layers: list[di
                 "values": "Uint16 LE, 65535 = null, value = offset + code * step; "
                           "layer type u32: Uint32 LE, 4294967295 = null",
                 "bitset": "bit i = byte[i >> 3] & (1 << (i & 7)); set = sparse",
-                "names": "admin: [name, gm_index, wk_index, bu_index]; hex: [gm_index, wk_index, bu_index]",
+                "names": "admin: [name, gm_index, wk_index, bu_index]; gm adds prov_index; "
+                         "hex: [gm_index, wk_index, bu_index]; prov: [code, name_nl, name_en]",
             },
             "levels": entries,
             "names": "names.json",
@@ -703,13 +724,14 @@ def run(args=None) -> int:
     levels = {L: load_level(L) for L in config.LEVELS}
     layers = contract()["layers"]
     admin = {L: levels[L] for L in config.LEVELS_ADMIN}
+    provinces = admin_src.province_map()  # cached download, recorded before the manifest is read
     files = {
         "layers.json": config.LAYERS_JSON,
         "stats.json": build_stats(levels, layers),
         "search.json": search_entries(admin, with_woonplaatsen=not getattr(args, "no_woonplaatsen", False)),
         "manifest.json": manifest_rows(),
     }
-    out = write_versioned(config.SITE_DATA, levels, layers, files)
+    out = write_versioned(config.SITE_DATA, levels, layers, files, provinces=provinces)
     print(f"[export] {out.relative_to(config.REPO)}")
     _size_report(out)
     return 0
