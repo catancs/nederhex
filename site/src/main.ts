@@ -97,6 +97,7 @@ async function boot(root: HTMLElement) {
   const shell = createShell(root);
   const selectListeners = new Set<(s: Selection) => void>();
   const langListeners = new Set<() => void>();
+  const rankListeners = new Set<() => void>();
   /** Figures of the selected place (from a click, or loaded from the value files). */
   let lastProps: { level: string; id: string; layer: string; props: Props } | null = null;
 
@@ -281,13 +282,18 @@ async function boot(root: HTMLElement) {
       dataListeners.add(fn);
       return () => dataListeners.delete(fn);
     },
+    onRankData(fn) {
+      rankListeners.add(fn);
+      return () => rankListeners.delete(fn);
+    },
     rankInput: (level, id, layer) => rankInputFor(data, names, layer, level, id, store.get().lang),
     sheet,
   };
-  // the selected place's rank waits for the active layer's whole value file at its level
+  // the selected place's rank waits for the active layer's whole value file at its level;
+  // only the panel listens (onData would also restyle the map)
   data.onValues((level, layerId) => {
     const v = store.get();
-    if (v.selected?.level === level && v.layer === layerId) for (const fn of dataListeners) fn();
+    if (v.selected?.level === level && v.layer === layerId) for (const fn of rankListeners) fn();
   });
   mountPanel(app, () => loadSearch(searchUrl));
 

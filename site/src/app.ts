@@ -40,9 +40,11 @@ export interface App {
   /**
    * What the card's rank lines need for a place, from memory only (no
    * fetch); `values` undefined while the layer's file at that level is not
-   * fully loaded. Value files arriving fire `onData`.
+   * fully loaded. See `onRankData`.
    */
   rankInput(level: LevelId, id: string, layer: Layer): RankInput | null;
+  /** Re-run when the active layer's value file arrives at the selected place's level (the rank can show). */
+  onRankData(fn: () => void): () => void;
   /** Phone sheet control (no-ops on desktop). */
   sheet: { expand(): void; collapse(): void };
 }

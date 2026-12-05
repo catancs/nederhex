@@ -186,6 +186,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
     refresh();
   });
   app.onData(() => refresh());
+  app.onRankData(() => refresh());
   store.subscribe(() => refresh());
   app.onLang(() => {
     search.relabel();
