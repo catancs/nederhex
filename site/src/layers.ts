@@ -201,6 +201,14 @@ export const nodataOpacity: ExpressionSpecification = [
   0,
 ];
 
+/**
+ * `fill-color` of the veil over hexes outside a selected area: drawn over a
+ * place that has its state, except the area's own hexes (feature state `in`).
+ */
+export function veilColour(colour: string): ExpressionSpecification {
+  return ["case", ["all", [">=", K, 0], ["!", ["boolean", ["feature-state", "in"], false]]], colour, TRANSPARENT];
+}
+
 /** `line-color` of the hairlines between hexes: drawn once a place has its state. */
 export const edgeColour: ExpressionSpecification = ["case", [">=", K, 0], "#f7f8f6", TRANSPARENT];
 

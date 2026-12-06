@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import contract from "./test-fixtures/layers-v1.json";
-import { effectiveMode, type View } from "./state";
+import { effectiveMode, pickSelection, selectionFits, type View } from "./state";
 import type { Layer, LayersFile } from "./types";
 
 const layers = (contract as unknown as LayersFile).layers as Layer[];
@@ -24,6 +24,39 @@ describe("state", () => {
     expect(effectiveMode(back, byId("density"))).toBe("hexes");
     // an explicit areas choice stays areas on a hex-capable layer
     expect(effectiveMode({ ...back, mode: "areas" }, byId("density"))).toBe("areas");
+  });
+});
+
+describe("selectionFits", () => {
+  const withGm = byId("density");
+  const withoutGm: Layer = { ...withGm, levels: ["h81", "h9", "h1", "wk", "bu"] };
+  it("accepts an area over hexagons when the layer has its level", () => {
+    expect(selectionFits("gm", "hexes", withGm)).toBe(true);
+    expect(selectionFits("bu", "hexes", withGm)).toBe(true);
+    expect(selectionFits("h1", "hexes", withGm)).toBe(true);
+  });
+  it("rejects an area whose level the layer lacks", () => {
+    expect(selectionFits("gm", "hexes", withoutGm)).toBe(false);
+    expect(selectionFits("gm", "areas", withoutGm)).toBe(false);
+  });
+  it("keeps hexes out of areas mode", () => {
+    expect(selectionFits("h1", "areas", withGm)).toBe(false);
+    expect(selectionFits("gm", "areas", withGm)).toBe(true);
+  });
+});
+
+describe("pickSelection", () => {
+  const withGm = byId("density");
+  const withoutGm: Layer = { ...withGm, levels: ["h81", "h9", "h1", "wk", "bu"] };
+  it("selects an area pick that fits the drawn mode and layer", () => {
+    expect(pickSelection({ level: "gm", id: "GM0344" }, "hexes", withGm)).toEqual({ level: "gm", id: "GM0344" });
+    expect(pickSelection({ level: "bu", id: "BU1" }, "areas", withGm)).toEqual({ level: "bu", id: "BU1" });
+  });
+  it("clears the selection for a fit-only pick", () => {
+    // a woonplaats, and an area whose level the layer lacks: a new place, so no stale area stays selected
+    expect(pickSelection({ level: "wp", id: "WP1993" }, "hexes", withGm)).toBeNull();
+    expect(pickSelection({ level: "wp", id: "WP1993" }, "areas", withGm)).toBeNull();
+    expect(pickSelection({ level: "gm", id: "GM0344" }, "hexes", withoutGm)).toBeNull();
   });
 });
 

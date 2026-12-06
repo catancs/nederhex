@@ -1,5 +1,5 @@
 import type { Lang, Layer, LevelId } from "./types";
-import { HEX_LEVELS } from "./types";
+import { ADMIN_LEVELS, HEX_LEVELS } from "./types";
 
 export type Mode = "hexes" | "areas";
 export type View = {
@@ -30,11 +30,24 @@ export function isForcedAreas(view: View, layer: Layer): boolean {
   return view.mode === "hexes" && !hasHexes(layer);
 }
 
-/** A selection is only meaningful when its level is drawn in the effective mode. */
+/**
+ * Whether a selection can stand in the effective mode: its level must be one
+ * of the layer's. Areas mode takes areas only; hexes mode takes hexes and
+ * areas too (an area searched for stays selected over its hexagons).
+ */
 export function selectionFits(level: string, mode: Mode, layer: Layer): boolean {
-  const isHex = HEX_LEVELS.includes(level as LevelId);
   if (!layer.levels.includes(level as LevelId)) return false;
-  return mode === "hexes" ? isHex : !isHex;
+  return mode === "hexes" || !HEX_LEVELS.includes(level as LevelId);
+}
+
+/**
+ * The selection a search or extremes pick leaves: the area itself when it can
+ * stand in the drawn mode, otherwise none (a woonplaats, or a layer without
+ * the area's level, only moves the map; a new place clears the old one).
+ */
+export function pickSelection(entry: { level: string; id: string }, mode: Mode, layer: Layer): View["selected"] {
+  if (!ADMIN_LEVELS.includes(entry.level as LevelId) || !selectionFits(entry.level, mode, layer)) return null;
+  return { level: entry.level, id: entry.id };
 }
 
 type Listener = (view: View, prev: View) => void;

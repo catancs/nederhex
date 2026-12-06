@@ -12,7 +12,8 @@ describe("urlstate", () => {
     expect(v.lang).toBe("en");
     expect(v.layer).toBe("density");
     expect(v.mode).toBe("hexes");
-    expect(v.selected).toBeNull();
+    // a well-formed area code stands over hexagons; an unknown one is dropped once the data says so (main.ts)
+    expect(v.selected).toEqual({ level: "bu", id: "BU99999999" });
     expect(v.z).toBe(14);
     expect(v.lat).toBe(DEFAULT_CENTRE.lat);
     expect(v.lon).toBe(DEFAULT_CENTRE.lon);
@@ -61,12 +62,21 @@ describe("urlstate", () => {
     expect(selectionKnown({ level: "bu", id: "BU99999999" }, null)).toBe(true);
   });
 
+  it("an area selected over hexagons survives a shared link", () => {
+    const hash = "#en/income/hexes/gm/GM0344/8/52.09/5.12";
+    const v = parseHash(hash, layers, "nl");
+    expect(v.mode).toBe("hexes");
+    expect(v.selected).toEqual({ level: "gm", id: "GM0344" });
+    expect(formatHash(v)).toBe(hash);
+  });
+
   it("test_hash_roundtrip", () => {
     const views: View[] = [
       { lang: "en", layer: "income", mode: "areas", selected: { level: "bu", id: "BU03630000" }, z: 12.25, lat: 52.3702, lon: 4.8952 },
       { lang: "nl", layer: "elev_med", mode: "hexes", selected: { level: "h1", id: "h1_1433_-276" }, z: 10.5, lat: 51.9851, lon: 5.8987 },
       { lang: "nl", layer: "density", mode: "hexes", selected: null, z: 7, lat: 52.15, lon: 5.3 },
       { lang: "en", layer: "p_solar", mode: "hexes", selected: { level: "gm", id: "GM0344" }, z: 8, lat: 52.09, lon: 5.12 },
+      { lang: "en", layer: "income", mode: "hexes", selected: { level: "wk", id: "WK034406" }, z: 10.2, lat: 52.09, lon: 5.12 },
     ];
     for (const v of views) {
       expect(parseHash(formatHash(v), layers, "nl")).toEqual(v);

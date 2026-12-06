@@ -87,6 +87,8 @@
   "search.in": "{level} in {gm}",
   "search.open": "Zoeken",
   "search.clear": "Zoekveld wissen",
+  "search.loading": "Plaatsen laden...",
+  "search.failed": "Plaatsen konden niet laden",
   "search.count": "{n} resultaten",
   "about.link": "Over deze kaart en bronnen",
   "about.title": "Over Nederhex",
