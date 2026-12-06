@@ -261,7 +261,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         before,
       );
       // veil over the hexes outside a selected area (see `updateFocus`): its colour reads feature state `in`
-      // and is never changed; its zoom-only opacity is switched on per level, so no tile re-layout
+      // and is never changed; its zoom-only opacity is switched on per level, so no tile re-layout.
+      // Hidden (so the worker skips it) until the first area is selected over hexagons after first paint.
       map.addLayer(
         {
           id: id.veil(l),
@@ -708,9 +709,10 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     for (const l of ALL_LEVELS) {
       if (!map.getLayer(id.fill(l))) continue;
       const vis = drawn.includes(l) ? "visible" : "none";
-      for (const k of [id.fill(l), id.nodata(l), id.hl(l), ...(isHex(l) ? [id.edge(l), id.sparse(l), id.veil(l)] : [])]) {
+      for (const k of [id.fill(l), id.nodata(l), id.hl(l), ...(isHex(l) ? [id.edge(l), id.sparse(l)] : [])]) {
         map.setLayoutProperty(k, "visibility", vis);
       }
+      if (isHex(l)) map.setLayoutProperty(id.veil(l), "visibility", veilsOn ? vis : "none");
       // an area selected over hexagons keeps its border there
       if (!isHex(l) && map.getLayer(id.focus(l))) {
         const fv = mode === "hexes" && layer.levels.includes(l) ? "visible" : "none";
@@ -761,6 +763,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
    * writes need no slicing; clearing unsets exactly those.
    */
   let focusKey = "";
+  /** Veil layers in use: set at the first area over hexagons after first paint, then kept for the session. */
+  let veilsOn = false;
   let focused: Partial<Record<LevelId, number[]>> = {};
   const focusGuard = new LatestOnly();
   function wantedFocus(): { level: "gm" | "wk" | "bu"; i: number; key: string } | null {
@@ -777,13 +781,19 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     focused = {};
   }
   function updateFocus() {
-    if (!loaded) return;
+    // a shared link's marking waits for the first paint (`checkFirstPaint` calls this again)
+    if (!loaded || !painted) return;
     const want = wantedFocus();
     const key = want?.key ?? "";
     if (key === focusKey) return;
     focusKey = key;
     clearFocus();
     if (!want) return focusGuard.cancel();
+    if (!veilsOn) {
+      veilsOn = true;
+      styledLayer = ""; // restyle once to show the veils of the drawn levels
+      styleLayer(current);
+    }
     void focusGuard
       .run(store.names(), (n) => {
         names ??= n;
@@ -942,6 +952,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
     performance.mark("nx-first-hex");
     resolveFirst();
     addAdmin();
+    updateFocus();
     prefetch();
   }
   map.on("render", checkFirstPaint);
