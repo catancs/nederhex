@@ -30,11 +30,14 @@ export function isForcedAreas(view: View, layer: Layer): boolean {
   return view.mode === "hexes" && !hasHexes(layer);
 }
 
-/** A selection is only meaningful when its level is drawn in the effective mode. */
+/**
+ * Whether a selection can stand in the effective mode: its level must be one
+ * of the layer's. Areas mode takes areas only; hexes mode takes hexes and
+ * areas too (an area searched for stays selected over its hexagons).
+ */
 export function selectionFits(level: string, mode: Mode, layer: Layer): boolean {
-  const isHex = HEX_LEVELS.includes(level as LevelId);
   if (!layer.levels.includes(level as LevelId)) return false;
-  return mode === "hexes" ? isHex : !isHex;
+  return mode === "hexes" || !HEX_LEVELS.includes(level as LevelId);
 }
 
 type Listener = (view: View, prev: View) => void;

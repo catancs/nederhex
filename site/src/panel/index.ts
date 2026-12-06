@@ -2,6 +2,7 @@ import type { App, Selection } from "../app";
 import { BANDS } from "../bands";
 import { getLang, t } from "../i18n";
 import type { SearchEntry } from "../search-normalise";
+import { effectiveMode, selectionFits } from "../state";
 import { ADMIN_LEVELS, type LevelId } from "../types";
 import { h } from "../ui/dom";
 import { formatHash } from "../urlstate";
@@ -37,9 +38,10 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
   function goTo(entry: { id: string; level: string; bbox?: SearchEntry["bbox"] }) {
     const layer = app.layer();
     const narrow = window.matchMedia("(max-width: 760px)").matches;
-    if (ADMIN_LEVELS.includes(entry.level as LevelId) && layer.levels.includes(entry.level as LevelId)) {
-      // a place pick shows that place's own area, so the view switches to Areas
-      store.set({ mode: "areas", selected: { level: entry.level, id: entry.id } });
+    // a place pick selects that area in whichever mode is drawn (over hexagons its hexes stay
+    // in full colour); a layer without the area's level only moves the map
+    if (ADMIN_LEVELS.includes(entry.level as LevelId) && selectionFits(entry.level, effectiveMode(store.get(), layer), layer)) {
+      store.set({ selected: { level: entry.level, id: entry.id } });
     }
     if (entry.bbox) app.map.fitBbox(entry.bbox, zoomFor(entry.level));
     if (narrow) app.sheet.collapse();

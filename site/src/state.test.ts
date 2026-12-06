@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import contract from "./test-fixtures/layers-v1.json";
-import { effectiveMode, type View } from "./state";
+import { effectiveMode, selectionFits, type View } from "./state";
 import type { Layer, LayersFile } from "./types";
 
 const layers = (contract as unknown as LayersFile).layers as Layer[];
@@ -24,6 +24,24 @@ describe("state", () => {
     expect(effectiveMode(back, byId("density"))).toBe("hexes");
     // an explicit areas choice stays areas on a hex-capable layer
     expect(effectiveMode({ ...back, mode: "areas" }, byId("density"))).toBe("areas");
+  });
+});
+
+describe("selectionFits", () => {
+  const withGm = byId("density");
+  const withoutGm: Layer = { ...withGm, levels: ["h81", "h9", "h1", "wk", "bu"] };
+  it("accepts an area over hexagons when the layer has its level", () => {
+    expect(selectionFits("gm", "hexes", withGm)).toBe(true);
+    expect(selectionFits("bu", "hexes", withGm)).toBe(true);
+    expect(selectionFits("h1", "hexes", withGm)).toBe(true);
+  });
+  it("rejects an area whose level the layer lacks", () => {
+    expect(selectionFits("gm", "hexes", withoutGm)).toBe(false);
+    expect(selectionFits("gm", "areas", withoutGm)).toBe(false);
+  });
+  it("keeps hexes out of areas mode", () => {
+    expect(selectionFits("h1", "areas", withGm)).toBe(false);
+    expect(selectionFits("gm", "areas", withGm)).toBe(true);
   });
 });
 
