@@ -1,0 +1,387 @@
+{
+  "url": "https://nederhex.netlify.app/",
+  "date": "2026-12-06T09:47:37.269Z",
+  "tool": "site/scripts/perf.mjs",
+  "browser": {
+    "name": "chromium",
+    "version": "149.0.7827.55",
+    "args": [
+      "--enable-gpu",
+      "--use-angle=metal",
+      "--ignore-gpu-blocklist",
+      "--enable-webgl"
+    ],
+    "headless": "new"
+  },
+  "device": {
+    "viewport": {
+      "width": 412,
+      "height": 823
+    },
+    "deviceScaleFactor": 1.75,
+    "isMobile": true,
+    "hasTouch": true,
+    "locale": "en-US",
+    "userAgent": "Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+  },
+  "cpu_throttle": 4,
+  "network_profiles": {
+    "fast4g": {
+      "label": "Fast 4G",
+      "latency": 165,
+      "downloadThroughput": 1012500,
+      "uploadThroughput": 168750
+    },
+    "slow4g": {
+      "label": "Slow 4G",
+      "latency": 562.5,
+      "downloadThroughput": 180000,
+      "uploadThroughput": 84375
+    }
+  },
+  "interactions": {
+    "zoom_transition": {
+      "from": {
+        "lon": 5.12,
+        "lat": 52.09,
+        "zoom": 7
+      },
+      "to": {
+        "lon": 5.12,
+        "lat": 52.09,
+        "zoom": 10.2
+      }
+    },
+    "layer_switch": {
+      "layer": "income",
+      "zoom": 10.2
+    },
+    "layer_switch_z7": {
+      "layer": "woz",
+      "zoom": 7
+    }
+  },
+  "fast4g": {
+    "median": {
+      "runs": 3,
+      "first_hex_ms": 1595,
+      "first_hex_ms_range": [
+        1213,
+        1732
+      ],
+      "first_idle_ms": 3206,
+      "first_idle_ms_range": [
+        3167,
+        3572
+      ],
+      "zoom_transition_ms": 548,
+      "zoom_transition_ms_range": [
+        508,
+        550
+      ],
+      "zoom_transition_own_data_bytes": 72546,
+      "zoom_transition_own_data_bytes_range": [
+        17126,
+        72596
+      ],
+      "layer_switch_ms": 256,
+      "layer_switch_ms_range": [
+        242,
+        314
+      ],
+      "layer_switch_z7_ms": 31,
+      "layer_switch_z7_ms_range": [
+        27,
+        34
+      ],
+      "zoom_drawn_ms": 254,
+      "zoom_drawn_ms_range": [
+        251,
+        290
+      ],
+      "zoom_idle_ms": 548,
+      "zoom_idle_ms_range": [
+        508,
+        550
+      ],
+      "switch_drawn_ms": 245,
+      "switch_drawn_ms_range": [
+        235,
+        310
+      ],
+      "switch_idle_ms": 256,
+      "switch_idle_ms_range": [
+        242,
+        314
+      ],
+      "switch_z7_drawn_ms": 27,
+      "switch_z7_drawn_ms_range": [
+        24,
+        34
+      ],
+      "switch_z7_idle_ms": 31,
+      "switch_z7_idle_ms_range": [
+        27,
+        34
+      ],
+      "bytes_own_data_first_paint": 7433,
+      "bytes_own_data_first_paint_range": [
+        7406,
+        7443
+      ],
+      "requests_first_paint": 8,
+      "requests_first_paint_range": [
+        8,
+        8
+      ],
+      "bytes_app_first_paint": 320765,
+      "bytes_app_first_paint_range": [
+        320625,
+        321005
+      ],
+      "bytes_basemap_first_paint": 1320724,
+      "bytes_basemap_first_paint_range": [
+        125608,
+        1320774
+      ],
+      "requests_basemap_first_paint": 9,
+      "requests_basemap_first_paint_range": [
+        3,
+        9
+      ],
+      "bytes_own_data_first_idle": 140247,
+      "bytes_own_data_first_idle_range": [
+        138206,
+        141778
+      ],
+      "requests_own_data_first_idle": 27,
+      "requests_own_data_first_idle_range": [
+        25,
+        29
+      ],
+      "bytes_basemap_first_idle": 1481977,
+      "bytes_basemap_first_idle_range": [
+        1481936,
+        1482062
+      ]
+    },
+    "runs": [
+      {
+        "run": 1,
+        "profile": "fast4g",
+        "first_hex_ms": 1595,
+        "first_hex_method": "mark",
+        "first_hex_features": 1350,
+        "first_idle_ms": 3206,
+        "zoom_transition_ms": 508,
+        "zoom_transition_own_data_bytes": 17126,
+        "layer_switch_ms": 314,
+        "layer_switch_z7_ms": 27,
+        "zoom_drawn_ms": 290,
+        "zoom_idle_ms": 508,
+        "switch_drawn_ms": 310,
+        "switch_idle_ms": 314,
+        "switch_z7_drawn_ms": 27,
+        "switch_z7_idle_ms": 27,
+        "bytes_own_data_first_paint": 7443,
+        "requests_first_paint": 8,
+        "bytes_app_first_paint": 320765,
+        "requests_app_first_paint": 8,
+        "bytes_basemap_first_paint": 1320724,
+        "requests_basemap_first_paint": 9,
+        "bytes_own_data_first_idle": 138206,
+        "requests_own_data_first_idle": 25,
+        "bytes_basemap_first_idle": 1481936,
+        "requests_basemap_first_idle": 13,
+        "own_data_first_paint_paths": [
+          "/data/current.json",
+          "/data/91e5f3b531/index.json",
+          "/data/91e5f3b531/hex/h81.sparse.bin",
+          "/data/91e5f3b531/values/h81/density.bin",
+          "/data/91e5f3b531/hex/h81.ids.bin",
+          "/data/91e5f3b531/stats/density.json",
+          "/data/91e5f3b531/layers.json",
+          "/data/91e5f3b531/values/gm/density.bin"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 49
+        },
+        "failed_requests": 1,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      },
+      {
+        "run": 2,
+        "profile": "fast4g",
+        "first_hex_ms": 1213,
+        "first_hex_method": "mark",
+        "first_hex_features": 1818,
+        "first_idle_ms": 3167,
+        "zoom_transition_ms": 550,
+        "zoom_transition_own_data_bytes": 72546,
+        "layer_switch_ms": 242,
+        "layer_switch_z7_ms": 31,
+        "zoom_drawn_ms": 251,
+        "zoom_idle_ms": 550,
+        "switch_drawn_ms": 235,
+        "switch_idle_ms": 242,
+        "switch_z7_drawn_ms": 24,
+        "switch_z7_idle_ms": 31,
+        "bytes_own_data_first_paint": 7406,
+        "requests_first_paint": 8,
+        "bytes_app_first_paint": 320625,
+        "requests_app_first_paint": 8,
+        "bytes_basemap_first_paint": 125608,
+        "requests_basemap_first_paint": 3,
+        "bytes_own_data_first_idle": 141778,
+        "requests_own_data_first_idle": 29,
+        "bytes_basemap_first_idle": 1481977,
+        "requests_basemap_first_idle": 13,
+        "own_data_first_paint_paths": [
+          "/data/91e5f3b531/hex/h81.sparse.bin",
+          "/data/91e5f3b531/hex/h81.ids.bin",
+          "/data/91e5f3b531/values/h81/density.bin",
+          "/data/current.json",
+          "/data/91e5f3b531/index.json",
+          "/data/91e5f3b531/layers.json",
+          "/data/91e5f3b531/stats/density.json",
+          "/data/91e5f3b531/values/gm/density.bin"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 55
+        },
+        "failed_requests": 2,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      },
+      {
+        "run": 3,
+        "profile": "fast4g",
+        "first_hex_ms": 1732,
+        "first_hex_method": "mark",
+        "first_hex_features": 1350,
+        "first_idle_ms": 3572,
+        "zoom_transition_ms": 548,
+        "zoom_transition_own_data_bytes": 72596,
+        "layer_switch_ms": 256,
+        "layer_switch_z7_ms": 34,
+        "zoom_drawn_ms": 254,
+        "zoom_idle_ms": 548,
+        "switch_drawn_ms": 245,
+        "switch_idle_ms": 256,
+        "switch_z7_drawn_ms": 34,
+        "switch_z7_idle_ms": 34,
+        "bytes_own_data_first_paint": 7433,
+        "requests_first_paint": 8,
+        "bytes_app_first_paint": 321005,
+        "requests_app_first_paint": 8,
+        "bytes_basemap_first_paint": 1320774,
+        "requests_basemap_first_paint": 9,
+        "bytes_own_data_first_idle": 140247,
+        "requests_own_data_first_idle": 27,
+        "bytes_basemap_first_idle": 1482062,
+        "requests_basemap_first_idle": 13,
+        "own_data_first_paint_paths": [
+          "/data/current.json",
+          "/data/91e5f3b531/hex/h81.ids.bin",
+          "/data/91e5f3b531/hex/h81.sparse.bin",
+          "/data/91e5f3b531/values/h81/density.bin",
+          "/data/91e5f3b531/index.json",
+          "/data/91e5f3b531/layers.json",
+          "/data/91e5f3b531/stats/density.json",
+          "/data/91e5f3b531/values/gm/density.bin"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 55
+        },
+        "failed_requests": 0,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      }
+    ]
+  },
+  "slow4g": {
+    "median": {
+      "runs": 1,
+      "first_hex_ms": 3634,
+      "first_idle_ms": 14222,
+      "zoom_transition_ms": 2648,
+      "zoom_transition_own_data_bytes": 139241,
+      "layer_switch_ms": 708,
+      "layer_switch_z7_ms": 34,
+      "zoom_drawn_ms": 814,
+      "zoom_idle_ms": 2648,
+      "switch_drawn_ms": 704,
+      "switch_idle_ms": 708,
+      "switch_z7_drawn_ms": 24,
+      "switch_z7_idle_ms": 34,
+      "bytes_own_data_first_paint": 7454,
+      "requests_first_paint": 8,
+      "bytes_app_first_paint": 320632,
+      "bytes_basemap_first_paint": 125597,
+      "requests_basemap_first_paint": 3,
+      "bytes_own_data_first_idle": 221678,
+      "requests_own_data_first_idle": 38,
+      "bytes_basemap_first_idle": 1481905
+    },
+    "runs": [
+      {
+        "run": 1,
+        "profile": "slow4g",
+        "first_hex_ms": 3634,
+        "first_hex_method": "mark",
+        "first_hex_features": 1818,
+        "first_idle_ms": 14222,
+        "zoom_transition_ms": 2648,
+        "zoom_transition_own_data_bytes": 139241,
+        "layer_switch_ms": 708,
+        "layer_switch_z7_ms": 34,
+        "zoom_drawn_ms": 814,
+        "zoom_idle_ms": 2648,
+        "switch_drawn_ms": 704,
+        "switch_idle_ms": 708,
+        "switch_z7_drawn_ms": 24,
+        "switch_z7_idle_ms": 34,
+        "bytes_own_data_first_paint": 7454,
+        "requests_first_paint": 8,
+        "bytes_app_first_paint": 320632,
+        "requests_app_first_paint": 8,
+        "bytes_basemap_first_paint": 125597,
+        "requests_basemap_first_paint": 3,
+        "bytes_own_data_first_idle": 221678,
+        "requests_own_data_first_idle": 38,
+        "bytes_basemap_first_idle": 1481905,
+        "requests_basemap_first_idle": 13,
+        "own_data_first_paint_paths": [
+          "/data/91e5f3b531/values/h81/density.bin",
+          "/data/91e5f3b531/index.json",
+          "/data/current.json",
+          "/data/91e5f3b531/hex/h81.sparse.bin",
+          "/data/91e5f3b531/hex/h81.ids.bin",
+          "/data/91e5f3b531/stats/density.json",
+          "/data/91e5f3b531/layers.json",
+          "/data/91e5f3b531/values/gm/density.bin"
+        ],
+        "own_data_cache": {
+          "hit": 0,
+          "miss": 70
+        },
+        "failed_requests": 1,
+        "final_hash": "#en/woz/hexes/-/-/7/52.09/5.12",
+        "webgl_renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)",
+        "map_found": true,
+        "error": null
+      }
+    ]
+  },
+  "lighthouse": null
+}
