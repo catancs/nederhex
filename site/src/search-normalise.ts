@@ -33,7 +33,12 @@ export function normalise(s: string): string {
 const LEVEL_ORDER: Record<string, number> = { gm: 0, wk: 1, bu: 2, wp: 3 };
 
 type Key = { key: string; alias: string | null };
-type Row = { entry: SearchEntry; keys: Key[]; order: number; norm: string };
+type Row = { entry: SearchEntry; keys: Key[]; order: number; norm: string; words: string[]; centre: boolean };
+
+/** Words that all mean "the town centre" in wijk and buurt names; they count as one word. */
+const CENTRE = ["centrum", "binnenstad", "stadskern", "centre", "center"];
+const isCentreWord = (w: string) => CENTRE.some((c) => w.startsWith(c));
+const CENTRE_LEVELS = new Set(["wk", "bu"]);
 
 /** Keys for one name: the name itself, plus the form without a leading "'s-" ("hertogenbosch"). */
 function keysFor(text: string, alias: string | null): Key[] {
@@ -48,6 +53,9 @@ function keysFor(text: string, alias: string | null): Key[] {
  * Static, offline place search. Prefix match on the normalised name and its
  * aliases (also on any word start), ranked by level (gemeente, wijk, buurt,
  * woonplaats), then exact match, name prefix, alias prefix, word prefix.
+ * A multi-word query that leaves room below `limit` then adds entries where
+ * every query word prefix-matches a word of the name, an alias or the gemeente,
+ * with centrum/binnenstad/stadskern/centre/center as one word for wijken and buurten.
  */
 export function searchIndex(entries: SearchEntry[]) {
   const rows: Row[] = entries.map((entry) => ({
@@ -55,7 +63,21 @@ export function searchIndex(entries: SearchEntry[]) {
     keys: [...keysFor(entry.name, null), ...(Array.isArray(entry.alt) ? entry.alt : []).flatMap((a) => keysFor(a, a))],
     order: LEVEL_ORDER[entry.level] ?? 4,
     norm: normalise(entry.name),
+    words: [],
+    centre: false,
   }));
+  for (const row of rows) {
+    const words = new Set<string>();
+    for (const k of row.keys) for (const w of k.key.split(" ")) words.add(w);
+    if (row.entry.gm_name) for (const w of normalise(row.entry.gm_name).split(" ")) if (w) words.add(w);
+    row.words = [...words];
+    row.centre = CENTRE_LEVELS.has(row.entry.level) && row.words.some(isCentreWord);
+  }
+
+  /** Every query word prefix-matches a word of the name, an alias or the gemeente. */
+  function wordsMatch(row: Row, qwords: { w: string; centre: boolean }[]): boolean {
+    return qwords.every(({ w, centre }) => (centre && row.centre) || row.words.some((rw) => rw.startsWith(w)));
+  }
 
   function query(q: string, limit = 8): SearchHit[] {
     const nq = normalise(q);
@@ -83,7 +105,23 @@ export function searchIndex(entries: SearchEntry[]) {
         a.row.norm.length - b.row.norm.length ||
         a.row.norm.localeCompare(b.row.norm),
     );
-    return hits.slice(0, limit).map((h) => ({ entry: h.row.entry, matched: h.matched }));
+    const out = hits.slice(0, limit);
+    const qwords = nq.split(" ");
+    // Multi-word fallback ("Lelylaan Amsterdam", "Utrecht centrum"), only when the
+    // whole query left room: tier 5, after every whole-query hit.
+    if (qwords.length > 1 && out.length < limit) {
+      const seen = new Set(hits.map((h) => h.row));
+      const qw = qwords.map((w) => ({ w, centre: CENTRE.some((c) => c.startsWith(w)) }));
+      const more = rows.filter((row) => !seen.has(row) && wordsMatch(row, qw));
+      more.sort(
+        (a, b) => a.order - b.order || a.norm.length - b.norm.length || a.norm.localeCompare(b.norm),
+      );
+      for (const row of more) {
+        if (out.length >= limit) break;
+        out.push({ row, tier: 5, matched: null });
+      }
+    }
+    return out.map((h) => ({ entry: h.row.entry, matched: h.matched }));
   }
 
   return { query, size: rows.length };

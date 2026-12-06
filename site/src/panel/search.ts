@@ -34,6 +34,8 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
   let index: ReturnType<typeof searchIndex> | null = null;
   let hits: SearchHit[] = [];
   let active = -1;
+  /** Query from an Enter pressed before the index arrived; picked once it does. */
+  let pending: string | null = null;
 
   function close() {
     list.hidden = true;
@@ -109,7 +111,10 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     opts.onPick(hit.entry);
   }
 
-  input.addEventListener("input", run);
+  input.addEventListener("input", () => {
+    pending = null;
+    run();
+  });
   input.addEventListener("focus", () => {
     opts.onFocus?.();
     if (input.value.trim()) run();
@@ -125,7 +130,10 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
       setActive((active - 1 + hits.length) % hits.length);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (!list.hidden && active >= 0) pick(active);
+      if (!index && input.value.trim()) {
+        pending = input.value;
+        status.textContent = t("search.loading");
+      } else if (!list.hidden && active >= 0) pick(active);
     } else if (e.key === "Escape") {
       if (!list.hidden) close();
       else {
@@ -155,7 +163,13 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     relabel,
     setEntries(entries: SearchEntry[]) {
       index = searchIndex(entries);
-      if (document.activeElement === input) run();
+      const q = pending;
+      pending = null;
+      if (q !== null && q === input.value) {
+        // run() opens the list ("no results" when empty); a hit is picked straight away
+        run();
+        if (hits.length) pick(0);
+      } else if (document.activeElement === input) run();
     },
     focus() {
       input.focus();

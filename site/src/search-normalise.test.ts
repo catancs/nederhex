@@ -39,3 +39,41 @@ describe("search", () => {
     expect(idx.query("u", 2).length).toBe(2);
   });
 });
+
+const multi: SearchEntry[] = [
+  { id: "GM0344", level: "gm", name: "Utrecht", alt: [], bbox, gm_name: null },
+  { id: "WK034406", level: "wk", name: "Wijk 06 Binnenstad", alt: [], bbox, gm_name: "Utrecht" },
+  { id: "BU03630801", level: "bu", name: "Calandlaan/Lelylaan", alt: [], bbox, gm_name: "Amsterdam" },
+  { id: "WK030701", level: "wk", name: "Stadskern", alt: [], bbox, gm_name: "Amersfoort" },
+  { id: "GM0307", level: "gm", name: "Amersfoort", alt: [], bbox, gm_name: null },
+  { id: "WK059901", level: "wk", name: "Rotterdam Centrum", alt: [], bbox, gm_name: "Rotterdam" },
+];
+
+describe("multi-word search", () => {
+  const idx = searchIndex(multi);
+  const first = (q: string) => idx.query(q)[0]?.entry.name;
+
+  it("matches place plus municipality in any order", () => {
+    expect(first("Lelylaan Amsterdam")).toBe("Calandlaan/Lelylaan");
+    expect(idx.query("Lelylaan Rotterdam")).toEqual([]);
+  });
+
+  it("treats centrum, binnenstad and stadskern as one word", () => {
+    expect(first("Utrecht Centrum")).toBe("Wijk 06 Binnenstad");
+    expect(first("centrum utrecht")).toBe("Wijk 06 Binnenstad");
+    expect(first("Amersfoort centrum")).toBe("Stadskern");
+    expect(first("Rotterdam Centrum")).toBe("Rotterdam Centrum");
+  });
+
+  it("leaves single words as they were", () => {
+    expect(idx.query("Utrecht").map((h) => h.entry.id)).toEqual(["GM0344"]);
+    expect(idx.query("binnenstad").map((h) => h.entry.name)).toContain("Wijk 06 Binnenstad");
+  });
+
+  it("ranks word matches after whole-query matches, without duplicates", () => {
+    const ids = idx.query("rotterdam centrum").map((h) => h.entry.id);
+    expect(ids).toEqual(["WK059901"]);
+    const both = searchIndex([...multi, { id: "BU03440600", level: "bu", name: "Utrecht Centrum Noord", alt: [], bbox, gm_name: "Utrecht" }]);
+    expect(both.query("utrecht centrum").map((h) => h.entry.id)).toEqual(["BU03440600", "WK034406"]);
+  });
+});
