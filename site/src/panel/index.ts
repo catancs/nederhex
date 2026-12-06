@@ -48,6 +48,7 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
 
   const search = createSearch({
     onPick: (e) => goTo(e),
+    onNeedIndex: () => void ensureSearch(),
     onFocus: () => {
       void ensureSearch();
       if (window.matchMedia("(max-width: 760px)").matches) app.sheet.expand();
@@ -69,7 +70,8 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
   function ensureSearch(): Promise<void> {
     searchLoaded ??= loadSearch().then((entries) => {
       if (!entries) {
-        searchLoaded = null; // retry on the next focus
+        searchLoaded = null; // retry on the next focus or Enter
+        search.loadFailed();
         return;
       }
       for (const e of entries) byId.set(e.id, e);

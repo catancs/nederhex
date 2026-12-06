@@ -88,6 +88,7 @@
   "search.open": "Search",
   "search.clear": "Clear search",
   "search.loading": "Loading places...",
+  "search.failed": "Places could not load",
   "search.count": "{n} results",
   "about.link": "About this map and sources",
   "about.title": "About Nederhex",

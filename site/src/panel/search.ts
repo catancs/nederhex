@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import { normalise, searchIndex, type SearchEntry, type SearchHit } from "../search-normalise";
 import { h } from "../ui/dom";
+import { enter, failed, initialLoad, loaded, typed, waitingLine, type LoadState } from "./searchLoad";
 
 let uid = 0;
 
@@ -8,7 +9,7 @@ let uid = 0;
  * Place search: an ARIA combobox over the static index. Arrow keys move,
  * Enter picks, Escape closes then clears. Works offline once search.json is in.
  */
-export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(): void }) {
+export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(): void; onNeedIndex?(): void }) {
   const n = ++uid;
   const listId = `search-list-${n}`;
   const input = h("input", {
@@ -34,8 +35,8 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
   let index: ReturnType<typeof searchIndex> | null = null;
   let hits: SearchHit[] = [];
   let active = -1;
-  /** Query from an Enter pressed before the index arrived; picked once it does. */
-  let pending: string | null = null;
+  /** Enter pressed before the index arrived (picked once it does), and whether loading it failed. */
+  let load: LoadState = initialLoad;
 
   function close() {
     list.hidden = true;
@@ -62,7 +63,8 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
   function run() {
     const q = input.value;
     clear.hidden = q.length === 0;
-    if (!index && pending !== null && q === pending) return showLoading();
+    const waiting = index ? null : waitingLine(load, q);
+    if (waiting) return showWaiting(waiting === "loading" ? t("search.loading") : t("search.failed"));
     if (!index || !q.trim()) {
       hits = [];
       status.textContent = "";
@@ -102,11 +104,11 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     setActive(hits.length ? 0 : -1);
   }
 
-  /** Enter came before the index: a quiet "Loading places..." line where the results will be. */
-  function showLoading() {
+  /** No index yet: a quiet "Loading places..." (Enter pressed) or "Places could not load" line where the results will be. */
+  function showWaiting(text: string) {
     hits = [];
-    list.replaceChildren(h("li", { class: "search-empty", role: "presentation" }, t("search.loading")));
-    status.textContent = t("search.loading");
+    list.replaceChildren(h("li", { class: "search-empty", role: "presentation" }, text));
+    status.textContent = text;
     list.hidden = false;
     input.setAttribute("aria-expanded", "true");
     input.removeAttribute("aria-activedescendant");
@@ -124,7 +126,7 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
   }
 
   input.addEventListener("input", () => {
-    pending = null;
+    load = typed(load);
     run();
   });
   input.addEventListener("focus", () => {
@@ -143,8 +145,10 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (!index && input.value.trim()) {
-        pending = input.value;
-        showLoading();
+        const r = enter(load, input.value);
+        load = r.state;
+        run();
+        if (r.retry) opts.onNeedIndex?.();
       } else if (!list.hidden && active >= 0) pick(active);
     } else if (e.key === "Escape") {
       if (!list.hidden) close();
@@ -175,13 +179,18 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     relabel,
     setEntries(entries: SearchEntry[]) {
       index = searchIndex(entries);
-      const q = pending;
-      pending = null;
-      if (q !== null && q === input.value) {
+      const r = loaded(load, input.value);
+      load = r.state;
+      if (r.pick) {
         // run() opens the list ("no results" when empty); a hit is picked straight away
         run();
         if (hits.length) pick(0);
       } else if (document.activeElement === input) run();
+    },
+    /** search.json could not be loaded: drop the pending Enter and say so (Enter or refocus retries). */
+    loadFailed() {
+      load = failed(load);
+      if (document.activeElement === input || !list.hidden) run();
     },
     focus() {
       input.focus();
