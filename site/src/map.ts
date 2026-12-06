@@ -260,7 +260,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         },
         before,
       );
-      // veil over the hexes outside a selected area (see `setFocus`): its colour reads feature state `in`
+      // veil over the hexes outside a selected area (see `updateFocus`): its colour reads feature state `in`
       // and is never changed; its zoom-only opacity is switched on per level, so no tile re-layout
       map.addLayer(
         {
