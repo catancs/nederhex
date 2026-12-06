@@ -2,8 +2,8 @@ import type { App, Selection } from "../app";
 import { BANDS } from "../bands";
 import { getLang, t } from "../i18n";
 import type { SearchEntry } from "../search-normalise";
-import { effectiveMode, selectionFits } from "../state";
-import { ADMIN_LEVELS, type LevelId } from "../types";
+import { effectiveMode, pickSelection } from "../state";
+import type { LevelId } from "../types";
 import { h } from "../ui/dom";
 import { formatHash } from "../urlstate";
 import { createAbout } from "./about";
@@ -39,10 +39,9 @@ export function mountPanel(app: App, loadSearch: () => Promise<SearchEntry[] | n
     const layer = app.layer();
     const narrow = window.matchMedia("(max-width: 760px)").matches;
     // a place pick selects that area in whichever mode is drawn (over hexagons its hexes stay
-    // in full colour); a layer without the area's level only moves the map
-    if (ADMIN_LEVELS.includes(entry.level as LevelId) && selectionFits(entry.level, effectiveMode(store.get(), layer), layer)) {
-      store.set({ selected: { level: entry.level, id: entry.id } });
-    }
+    // in full colour); a woonplaats or a layer without the area's level only moves the map
+    // and clears the previous area (its card and veil belong to another place)
+    store.set({ selected: pickSelection(entry, effectiveMode(store.get(), layer), layer) });
     if (entry.bbox) app.map.fitBbox(entry.bbox, zoomFor(entry.level));
     if (narrow) app.sheet.collapse();
   }
