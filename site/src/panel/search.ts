@@ -62,6 +62,7 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
   function run() {
     const q = input.value;
     clear.hidden = q.length === 0;
+    if (!index && pending !== null && q === pending) return showLoading();
     if (!index || !q.trim()) {
       hits = [];
       status.textContent = "";
@@ -101,6 +102,17 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
     setActive(hits.length ? 0 : -1);
   }
 
+  /** Enter came before the index: a quiet "Loading places..." line where the results will be. */
+  function showLoading() {
+    hits = [];
+    list.replaceChildren(h("li", { class: "search-empty", role: "presentation" }, t("search.loading")));
+    status.textContent = t("search.loading");
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    input.removeAttribute("aria-activedescendant");
+    active = -1;
+  }
+
   function pick(i: number) {
     const hit = hits[i];
     if (!hit) return;
@@ -132,7 +144,7 @@ export function createSearch(opts: { onPick(entry: SearchEntry): void; onFocus?(
       e.preventDefault();
       if (!index && input.value.trim()) {
         pending = input.value;
-        status.textContent = t("search.loading");
+        showLoading();
       } else if (!list.hidden && active >= 0) pick(active);
     } else if (e.key === "Escape") {
       if (!list.hidden) close();
