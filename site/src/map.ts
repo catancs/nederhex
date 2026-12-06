@@ -73,6 +73,7 @@ const id = {
   veil: (l: string) => `nx-veil-${l}`,
   focusCasing: (l: string) => `nx-focus-casing-${l}`,
   focus: (l: string) => `nx-focus-${l}`,
+  spot: (l: string) => `nx-focus-fill-${l}`,
 };
 const isHex = (l: LevelId) => HEX_LEVELS.includes(l);
 const sourceOf = (l: LevelId) => (isHex(l) ? `nx-${l}` : ADMIN_SOURCE);
@@ -93,6 +94,8 @@ const CLEARED = { v: null, k: -1 };
  */
 const VEIL = 0.75;
 const VEIL_COLOUR = "rgb(242,243,240)";
+/** Levels whose area can own no h1 hexagon (a gemeente always owns some): they get a spotlight fill instead. */
+const SPOT_LEVELS: LevelId[] = ["wk", "bu"];
 
 function labelExpression(lang: string): ExpressionSpecification {
   return ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]];
@@ -351,6 +354,29 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       );
     }
     for (const l of ADMIN_LEVELS) addLines(l, symbolsBefore);
+    // spotlight of a wijk or buurt selected over hexagons that owns no h1 hexagon (feature state
+    // `spot`, see `updateFocus`): a pale patch under its border, from the h1 band on. Its opacity
+    // is set here once and never changed (a data-driven paint change relays out the admin tiles).
+    for (const l of SPOT_LEVELS) {
+      const [lo, hi] = t.layers[l] ?? [BANDS[l].min, BANDS[l].max];
+      map.addLayer(
+        {
+          id: id.spot(l),
+          type: "fill",
+          source: ADMIN_SOURCE,
+          "source-layer": l,
+          minzoom: Math.max(lo, BANDS.h1.min),
+          maxzoom: hi >= t.maxzoom ? 24 : hi + 1,
+          layout: { visibility: "none" },
+          paint: {
+            "fill-color": "#ffffff",
+            "fill-opacity": ["case", ["boolean", ["feature-state", "spot"], false], 0.45, 0],
+            "fill-antialias": false,
+          },
+        },
+        symbolsBefore,
+      );
+    }
     // bold border of an area selected over hexagons, as far as the admin tiles carry its level
     // (gm stops at z9: at h1 the veil alone shows a municipality)
     for (const l of ADMIN_LEVELS) {
@@ -364,7 +390,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         layout: { "line-join": "round" as const, visibility: "none" as const },
       };
       const on: ExpressionSpecification = ["case", ["boolean", ["feature-state", "selected"], false], 1, 0];
-      map.addLayer({ id: id.focusCasing(l), ...common, paint: { "line-color": "#ffffff", "line-width": 4.5, "line-opacity": ["*", 0.9, on] } }, symbolsBefore);
+      map.addLayer({ id: id.focusCasing(l), ...common, paint: { "line-color": "#ffffff", "line-width": 5.5, "line-opacity": ["*", 0.9, on] } }, symbolsBefore);
       map.addLayer({ id: id.focus(l), ...common, paint: { "line-color": "#1b2430", "line-width": 2.6, "line-opacity": on } }, symbolsBefore);
     }
     styledLayer = "";
@@ -718,6 +744,7 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
         const fv = mode === "hexes" && layer.levels.includes(l) ? "visible" : "none";
         map.setLayoutProperty(id.focusCasing(l), "visibility", fv);
         map.setLayoutProperty(id.focus(l), "visibility", fv);
+        if (map.getLayer(id.spot(l))) map.setLayoutProperty(id.spot(l), "visibility", fv);
       }
     }
     // Outlines: dark hairlines over hexes; pale separators between area fills.
@@ -758,7 +785,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
    * An area selected over hexagons: its own hexes at every hex level (from
    * names.json, see `areaMembers`) get feature state `in`, and the veil of
    * each level that has any is switched on, fading the rest. A level where
-   * the area owns no hexagon gets no veil (its border alone shows it). Only
+   * the area owns no hexagon gets no veil (its border shows it, and a wijk or
+   * buurt without h1 hexagons gets a pale spotlight fill under it). Only
    * members are written (at most about 600, Súdwest-Fryslân at h1), so the
    * writes need no slicing; clearing unsets exactly those.
    */
@@ -766,6 +794,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
   /** Veil layers in use: set at the first area over hexagons after first paint, then kept for the session. */
   let veilsOn = false;
   let focused: Partial<Record<LevelId, number[]>> = {};
+  /** The admin area whose spotlight fill is on (feature state `spot`). */
+  let spotted: { level: LevelId; i: number } | null = null;
   const focusGuard = new LatestOnly();
   function wantedFocus(): { level: "gm" | "wk" | "bu"; i: number; key: string } | null {
     const s = selected;
@@ -779,6 +809,8 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
       if (map.getLayer(id.veil(l))) map.setPaintProperty(id.veil(l), "fill-opacity", 0);
     }
     focused = {};
+    if (spotted && hasSource(spotted.level)) map.setFeatureState(target(spotted.level, spotted.i), { spot: false }); // falsy, never removed
+    spotted = null;
   }
   function updateFocus() {
     // a shared link's marking waits for the first paint (`checkFirstPaint` calls this again)
@@ -803,6 +835,11 @@ export function createMap(container: HTMLElement, view: View, deps: MapDeps): Ma
           for (const i of members) map.setFeatureState(target(l, i), { in: true });
           focused[l] = members;
           map.setPaintProperty(id.veil(l), "fill-opacity", crossfadeOpacity(l, VEIL));
+        }
+        // no hexagon of its own where the hexes are finest: spotlight the area itself
+        if (SPOT_LEVELS.includes(want.level) && !focused.h1 && hasSource(want.level)) {
+          spotted = { level: want.level, i: want.i };
+          map.setFeatureState(target(want.level, want.i), { spot: true });
         }
       })
       .catch(() => {
