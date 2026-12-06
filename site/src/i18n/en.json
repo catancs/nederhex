@@ -87,6 +87,7 @@
   "search.in": "{level} in {gm}",
   "search.open": "Search",
   "search.clear": "Clear search",
+  "search.loading": "Loading places...",
   "search.count": "{n} results",
   "about.link": "About this map and sources",
   "about.title": "About Nederhex",
