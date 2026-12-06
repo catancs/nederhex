@@ -66,10 +66,17 @@ export function searchIndex(entries: SearchEntry[]) {
     words: [],
     centre: false,
   }));
+  // Words of each gemeente: its name (also without "'s-") and its aliases, so
+  // "Den Haag centrum" reaches wijken whose gm_name is "'s-Gravenhage".
+  const gmWords = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.entry.level === "gm") gmWords.set(row.entry.name, row.keys.flatMap((k) => k.key.split(" ")));
+  }
   for (const row of rows) {
     const words = new Set<string>();
     for (const k of row.keys) for (const w of k.key.split(" ")) words.add(w);
-    if (row.entry.gm_name) for (const w of normalise(row.entry.gm_name).split(" ")) if (w) words.add(w);
+    const gm = row.entry.gm_name;
+    if (gm) for (const w of gmWords.get(gm) ?? keysFor(gm, null).flatMap((k) => k.key.split(" "))) words.add(w);
     row.words = [...words];
     row.centre = CENTRE_LEVELS.has(row.entry.level) && row.words.some(isCentreWord);
   }
@@ -111,7 +118,8 @@ export function searchIndex(entries: SearchEntry[]) {
     // whole query left room: tier 5, after every whole-query hit.
     if (qwords.length > 1 && out.length < limit) {
       const seen = new Set(hits.map((h) => h.row));
-      const qw = qwords.map((w) => ({ w, centre: CENTRE.some((c) => c.startsWith(w)) }));
+      // the synonym needs 3 letters: "utrecht c" should not mean "utrecht centrum"
+      const qw = qwords.map((w) => ({ w, centre: w.length >= 3 && CENTRE.some((c) => c.startsWith(w)) }));
       const more = rows.filter((row) => !seen.has(row) && wordsMatch(row, qw));
       more.sort(
         (a, b) => a.order - b.order || a.norm.length - b.norm.length || a.norm.localeCompare(b.norm),
