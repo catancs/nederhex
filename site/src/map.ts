@@ -2,6 +2,7 @@ import maplibregl, { type ExpressionSpecification, type MapGeoJSONFeature, type 
 import { BANDS, crossfadeOpacity, hexLayerZoom, levelAt, outlineAt } from "./bands";
 import { MAX_BOUNDS, NL_FIT } from "./bounds";
 import { LatestOnly, type Index, type Store as DataStore } from "./data/store";
+import { labelExpression } from "./labels";
 import { edgeColour, fillColourAll, nodataOpacity, rangeOpacity, sparseApplies, sparseColour, veilColour } from "./layers";
 import { createAdminTiles } from "./adminTiles";
 import { areaMembers } from "./areaMembers";
@@ -97,9 +98,6 @@ const VEIL_COLOUR = "rgb(242,243,240)";
 /** Levels whose area can own no h1 hexagon (a gemeente always owns some): they get a spotlight fill instead. */
 const SPOT_LEVELS: LevelId[] = ["wk", "bu"];
 
-function labelExpression(lang: string): ExpressionSpecification {
-  return ["coalesce", ["get", `name:${lang}`], ["get", "name:latin"], ["get", "name"]];
-}
 
 /* Tile protocols ----------------------------------------------------------- */
 
