@@ -3,8 +3,8 @@ import { labelExpression } from "./labels";
 
 describe("labelExpression", () => {
   it("uses the curated OpenMapTiles English name, not the raw name:en tag", () => {
-    // name:en is freely editable in OpenStreetMap and was vandalised for Hellevoetsluis ("kazakshtan");
-    // name_en is computed by OpenMapTiles and stayed correct
+    // name:en in the tiles is merged from Wikidata labels, which were vandalised for Hellevoetsluis
+    // ("kazakshtan"); name_en comes from OpenStreetMap tags and stayed correct
     const expr = JSON.stringify(labelExpression("en"));
     expect(expr).toContain('"name_en"');
     expect(expr).not.toContain('"name:en"');
