@@ -24,7 +24,7 @@ flowchart LR
     end
 
     CONTRACT[("layers.json<br/>shared contract")]
-    DATA[("site/public/data/&lt;hash&gt;/<br/>~34 MB, ~6,300 files")]
+    DATA[("site/public/data/{hash}/<br/>~34 MB, ~6,300 files")]
 
     subgraph site["site/  (TypeScript, Vite, MapLibre)"]
         STORE["data store<br/>fetch once, decode"]
