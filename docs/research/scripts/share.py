@@ -1,5 +1,5 @@
 import sys, numpy as np, pandas as pd, h3
-sys.argv=[sys.argv[0], "data/raw"]
+if len(sys.argv) < 2: sys.argv = [sys.argv[0], "data/raw"]  # path to the raw downloads
 import os; exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hexexp.py")).read().split("for year, f100")[0])
 for year, f100, t100, f500, t500 in [("2024","cbs_vk100_2024_v2.gpkg","cbs_vk100_2024","cbs_vk500_2024_v2.gpkg","cbs_vk500_2024"),("2025","cbs_vk100_2025_v1.gpkg","cbs_vk100_2025","cbs_vk500_2025_v1.gpkg","cbs_vk500_2025")]:
     a = load(f100,t100,100); b = load(f500,t500,500)
