@@ -16,9 +16,9 @@
   <a href="https://nederhex.netlify.app"><img src="docs/media/demo.webp" alt="Zooming from 81 km² to 1 km² hexagons over the Randstad, switching to elevation and liveability, then searching Utrecht" width="880"/></a>
 </p>
 
-Andrej Karpathy turned the United States into a strategy game map, and like half the internet I immediately wanted my own country on hexes. The catch is that on a normal web map a hexagon over Amsterdam and one over a field in Drenthe are not the same size, so I made them equal-area: every hexagon is exactly 81, 9 or 1 km², and every number inside comes from CBS, AHN or the Leefbaarometer, with its source and year on screen -> half of the country turns out to live on 1,535 of the 36,439 small ones. I dropped the Civ art somewhere along the way (still slightly sad about it), because once the numbers are real, parchment starts to feel like a costume.
+Andrej Karpathy turned the United States into a strategy game map, and like half the internet I immediately wanted my own country on hexes. The catch is that hexagons are only a fair comparison if every one of them covers the same ground, and on the usual web map they don't (a hexagon in Groningen covers about a tenth less land than one in Limburg). So I drew them in an equal-area projection: every hexagon is exactly 81, 9 or 1 km², and every number inside comes from CBS, AHN or the Leefbaarometer, with its source and year on screen -> once they are all the same size you can simply count them, and half of the country turns out to live on 1,535 of the 36,439 small ones. I dropped the Civ art somewhere along the way (still slightly sad about it), because once the numbers are real, parchment starts to feel like a costume.
 
-Municipalities, districts and neighbourhoods are one toggle away, so you can also look at the same layer through the borders people actually vote and pay taxes in. I am honestly still not sure which of the two views is the fairer picture of a country.
+Municipalities, districts and neighbourhoods are one toggle away, so the same layer can also be read through the official CBS boundaries, the ones the statistics are actually published in. I am honestly still not sure which of the two views is the fairer picture of a country.
 
 ## What you can do
 
